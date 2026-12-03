@@ -1,21 +1,35 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AnalysisPanel } from "./components/AnalysisPanel";
+import { AskPanel } from "./components/AskPanel";
+import { GamePanel } from "./components/GamePanel";
 import { IntroCard } from "./components/IntroCard";
 import { BackIcon, GearIcon } from "./components/Icons";
+import { LiveGrid } from "./components/LiveGrid";
 import { MetricCard } from "./components/MetricCard";
+import { NetworkPanel } from "./components/NetworkPanel";
+import { PowerPanel } from "./components/PowerPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { SpecsPanel } from "./components/SpecsPanel";
 import { StatusBanner } from "./components/StatusBanner";
+import { StoragePanel } from "./components/StoragePanel";
+import { TABS, TabBar, type TabKey } from "./components/TabBar";
+import { Button, Note } from "./components/ui";
 import { WhyPanel } from "./components/WhyPanel";
 import {
   configureTray,
+  getHelperStatus,
   getSettings,
   getSnapshot,
   onOpenSettings,
+  onSettingsChanged,
   onSnapshot,
   saveSettings,
   setTrayTooltip,
+  startHelper,
 } from "./lib/ipc";
+import { translator } from "./lib/text";
 import {
   dictionary,
   formatBytes,
@@ -28,6 +42,7 @@ import {
   METRIC_ORDER,
   worstMetric,
   type DiskView,
+  type HelperStatus,
   type Language,
   type Level,
   type Metric,
@@ -87,6 +102,10 @@ function sourceLabel(
   dict: Dictionary,
 ): string {
   switch (source) {
+    case "helper":
+      return dict.footer.helper;
+    case "counter":
+      return dict.footer.counter;
     case "lhm":
       return dict.footer.lhm;
     case "acpi":
@@ -116,6 +135,8 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("detail");
   const [selected, setSelected] = useState<MetricKey | null>(null);
+  const [tab, setTab] = useState<TabKey>("summary");
+  const [helper, setHelper] = useState<HelperStatus | null>(null);
   // Jumlah kegagalan simpan berturut-turut. Angka (bukan boolean) dipakai agar
   // kegagalan kedua tetap diumumkan ulang oleh `role="alert"`.
   const [saveError, setSaveError] = useState(0);
@@ -127,6 +148,33 @@ export default function App() {
     () => dictionary(settings.language),
     [settings.language],
   );
+
+  const t = useMemo(
+    () => translator(dict, settings.language),
+    [dict, settings.language],
+  );
+
+  // Pengaturan bisa berubah dari luar jendela ini (menu tray "Overlay game").
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void onSettingsChanged((next) => setSettings(next)).then((unlisten) => {
+      if (disposed) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, []);
+
+  // Status helper dibaca saat layar Pengaturan dibuka dan menyegar tiap
+  // snapshot baru (bukan lewat timer React).
+  const snapshotAt = snapshot?.at ?? 0;
+  useEffect(() => {
+    if (view !== "settings") return;
+    void getHelperStatus().then((status) => setHelper(status));
+  }, [view, snapshotAt]);
 
   // Muat kondisi awal + berlangganan event dari Rust.
   useEffect(() => {
@@ -175,7 +223,7 @@ export default function App() {
   useEffect(() => {
     scrollerRef.current?.scrollTo({ top: 0 });
     if (document.hasFocus()) headingRef.current?.focus();
-  }, [view]);
+  }, [view, tab]);
 
   // Jendela dimunculkan lagi dari tray: WebView2 tidak memindahkan fokus sendiri.
   // Hanya lakukan bila fokus sedang tidak di mana-mana, supaya tidak merampas
@@ -205,6 +253,7 @@ export default function App() {
     if (!ready) return;
     void configureTray({
       open: dict.tray.open,
+      overlay: dict.tray.overlay,
       settings: dict.tray.settings,
       quit: dict.tray.quit,
     });
@@ -254,6 +303,15 @@ export default function App() {
     },
     [settings],
   );
+
+  const startHelperNow = useCallback(async () => {
+    try {
+      await startHelper();
+    } catch (error) {
+      console.error("gagal menjalankan helper", error);
+    }
+    setHelper(await getHelperStatus());
+  }, []);
 
   // Menutup kartu perkenalan juga menghapus tombolnya; tanpa pemindahan fokus
   // eksplisit fokus jatuh ke <body> dan pengguna keyboard/pembaca layar
@@ -330,16 +388,36 @@ export default function App() {
         )}
       </header>
 
+      {view === "detail" ? (
+        <TabBar
+          active={tab}
+          ariaLabel={t("tab.label")}
+          labels={Object.fromEntries(
+            TABS.map((key) => [key, t(`tab.${key}`)]),
+          ) as Record<TabKey, string>}
+          onSelect={setTab}
+        />
+      ) : null}
+
       <main ref={scrollerRef} className="flex-1 overflow-y-auto">
         {view === "settings" ? (
           <SettingsPanel
             dict={dict}
             settings={settings}
             saveError={saveError}
+            helper={helper}
             onChange={(patch) => void updateSettings(patch)}
+            onStartHelper={() => void startHelperNow()}
           />
         ) : (
-          <div className="flex flex-col gap-3 px-3 py-3">
+          <div
+            id="tab-panel"
+            role="tabpanel"
+            aria-labelledby={`tab-${tab}`}
+            className="flex flex-col gap-3 px-3 py-3"
+          >
+            {tab === "summary" ? (
+              <>
             <StatusBanner
               ref={bannerRef}
               level={overall}
@@ -393,6 +471,27 @@ export default function App() {
               </div>
             </section>
 
+            {snapshot ? <LiveGrid language={settings.language} snapshot={snapshot} t={t} /> : null}
+
+            {snapshot &&
+            !settings.useLhmDriver &&
+            (snapshot.metrics.cpuTemp.value === null ||
+              snapshot.cpuTempSource === "counter" ||
+              snapshot.cpuTempSource === "acpi") ? (
+              <div className="flex flex-col gap-2">
+                <Note level="warn">
+                  {snapshot.metrics.cpuTemp.value === null
+                    ? t("summary.tempMissing")
+                    : t("summary.tempApprox")}
+                </Note>
+                <div>
+                  <Button onClick={() => setView("settings")}>
+                    {t("summary.enableDriver")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             {metrics ? (
               <WhyPanel
                 dict={dict}
@@ -409,6 +508,40 @@ export default function App() {
                 {dict.why.empty}
               </p>
             )}
+              </>
+            ) : null}
+
+            {tab === "specs" ? (
+              <SpecsPanel language={settings.language} snapshot={snapshot} />
+            ) : null}
+            {tab === "storage" ? (
+              <StoragePanel language={settings.language} snapshot={snapshot} />
+            ) : null}
+            {tab === "analysis" ? (
+              <AnalysisPanel language={settings.language} snapshot={snapshot} />
+            ) : null}
+            {tab === "ask" ? (
+              <AskPanel language={settings.language} snapshot={snapshot} />
+            ) : null}
+            {tab === "power" ? (
+              <PowerPanel
+                language={settings.language}
+                snapshot={snapshot}
+                onOpenSettings={() => setView("settings")}
+              />
+            ) : null}
+            {tab === "game" ? (
+              <GamePanel
+                language={settings.language}
+                snapshot={snapshot}
+                settings={settings}
+                onChange={(patch) => void updateSettings(patch)}
+                onOpenSettings={() => setView("settings")}
+              />
+            ) : null}
+            {tab === "network" ? (
+              <NetworkPanel language={settings.language} />
+            ) : null}
           </div>
         )}
       </main>

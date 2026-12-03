@@ -1,3 +1,4 @@
+import { extraEn, extraId } from "./i18nExtra";
 import type { Language, Level, MetricKey } from "./types";
 
 /**
@@ -43,6 +44,8 @@ export type Dictionary = {
     tempSource: string;
     noTemp: string;
     lhm: string;
+    helper: string;
+    counter: string;
     acpi: string;
     nvml: string;
   };
@@ -53,9 +56,11 @@ export type Dictionary = {
     dismiss: string;
     openSettings: string;
   };
-  tray: { open: string; settings: string; quit: string };
+  tray: { open: string; overlay: string; settings: string; quit: string };
   units: { free: string; of: string; threads: string };
   tooltip: { cpu: string; ram: string; noTemp: string; unknown: string };
+  /** Teks fitur tambahan (kamus datar), lihat `i18nExtra.ts`. */
+  x: Record<string, string>;
 };
 
 const id: Dictionary = {
@@ -165,7 +170,7 @@ const id: Dictionary = {
     "temp.cpu.unavailable": {
       title: "Suhu CPU tidak terdeteksi di perangkat ini.",
       advice:
-        "Ini keterbatasan Windows tanpa driver tambahan, bukan tanda kerusakan.",
+        "Windows tidak membuka suhu core tanpa driver. Aktifkan driver LibreHardwareMonitor di Pengaturan untuk membacanya; ini bukan tanda kerusakan.",
     },
     "temp.gpu.ok": {
       title: "Suhu kartu grafis normal.",
@@ -205,7 +210,7 @@ const id: Dictionary = {
     temperatureLhm: "LibreHardwareMonitor",
     temperatureOff: "Nonaktif",
     temperatureNote:
-      "Tanpa driver tambahan, Windows sering tidak memberi suhu CPU. Pilihan ini hanya mengubah cara membacanya, bukan menambah izin administrator.",
+      "Tanpa driver, Windows hanya memberi perkiraan suhu (zona termal). Pilihan ini mengubah cara membacanya; suhu core yang akurat butuh driver LibreHardwareMonitor di bawah.",
     startMinimized: "Mulai tanpa jendela",
     startMinimizedHint:
       "Aplikasi langsung berjalan di system tray saat dibuka.",
@@ -217,6 +222,8 @@ const id: Dictionary = {
     tempSource: "Sumber suhu",
     noTemp: "tidak tersedia",
     lhm: "LibreHardwareMonitor",
+    helper: "LibreHardwareMonitor (driver)",
+    counter: "Zona termal Windows (perkiraan)",
     acpi: "ACPI Windows",
     nvml: "NVML (GPU)",
   },
@@ -231,7 +238,7 @@ const id: Dictionary = {
     dismiss: "Mengerti",
     openSettings: "Buka pengaturan",
   },
-  tray: { open: "Buka", settings: "Pengaturan", quit: "Keluar" },
+  tray: { open: "Buka", overlay: "Overlay game", settings: "Pengaturan", quit: "Keluar" },
   units: { free: "bebas", of: "dari", threads: "thread" },
   tooltip: {
     cpu: "CPU",
@@ -239,6 +246,7 @@ const id: Dictionary = {
     noTemp: "Suhu CPU tidak terdeteksi",
     unknown: "Menunggu data hardware",
   },
+  x: extraId,
 };
 
 const en: Dictionary = {
@@ -330,7 +338,8 @@ const en: Dictionary = {
     },
     "temp.cpu.unavailable": {
       title: "CPU temperature is not available on this device.",
-      advice: "This is a Windows limitation without extra drivers, not a fault.",
+      advice:
+        "Windows does not expose core temperature without a driver. Turn on the LibreHardwareMonitor driver in Settings to read it; this is not a fault.",
     },
     "temp.gpu.ok": { title: "GPU temperature is normal.", advice: "Nothing to do." },
     "temp.gpu.warm": {
@@ -365,7 +374,7 @@ const en: Dictionary = {
     temperatureLhm: "LibreHardwareMonitor",
     temperatureOff: "Off",
     temperatureNote:
-      "Without extra drivers Windows often does not expose CPU temperature. These options only change how it is read; the app never asks for administrator rights.",
+      "Without a driver, Windows only gives an estimate (thermal zone). These options change how it is read; accurate core temperature needs the LibreHardwareMonitor driver below.",
     startMinimized: "Start without a window",
     startMinimizedHint: "The app goes straight to the system tray when launched.",
     saveError: "Settings could not be saved. Please try again.",
@@ -376,6 +385,8 @@ const en: Dictionary = {
     tempSource: "Temperature source",
     noTemp: "unavailable",
     lhm: "LibreHardwareMonitor",
+    helper: "LibreHardwareMonitor (driver)",
+    counter: "Windows thermal zone (estimate)",
     acpi: "Windows ACPI",
     nvml: "NVML (GPU)",
   },
@@ -390,7 +401,7 @@ const en: Dictionary = {
     dismiss: "Got it",
     openSettings: "Open settings",
   },
-  tray: { open: "Open", settings: "Settings", quit: "Quit" },
+  tray: { open: "Open", overlay: "Game overlay", settings: "Settings", quit: "Quit" },
   units: { free: "free", of: "of", threads: "threads" },
   tooltip: {
     cpu: "CPU",
@@ -398,6 +409,7 @@ const en: Dictionary = {
     noTemp: "CPU temperature unavailable",
     unknown: "Waiting for hardware data",
   },
+  x: extraEn,
 };
 
 export const dictionaries: Record<Language, Dictionary> = { id, en };

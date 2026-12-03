@@ -14,11 +14,13 @@
       {
         "label": "main",
         "title": "ArxseusMonitor",
-        "width": 360,
-        "height": 520,
-        "resizable": false,
+        "width": 460,
+        "height": 700,
+        "resizable": true,
         "visible": false,
-        "decorations": true
+        "decorations": true,
+        "minWidth": 400,
+        "minHeight": 560
       }
     ],
     "security": {
@@ -34,6 +36,9 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "resources": [
+      "helper/*"
     ]
   }
 }
