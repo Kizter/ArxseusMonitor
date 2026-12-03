@@ -3,10 +3,10 @@
 //! Modul ini sengaja bebas dari I/O dan dari tipe sensor supaya bisa diuji
 //! murni. Semua angka berasal dari `DESIGN.md` §7.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Tiga level yang bisa ditindaklanjuti pengguna awam, plus `Unknown`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Safe,

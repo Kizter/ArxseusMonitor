@@ -28,6 +28,12 @@ fn main() {
 
     println!("\n== keputusan strategi suhu ==");
     match warm.merged.cpu_temp_source {
+        Some(TempSource::Helper) => {
+            println!("cpu: HELPER -> LibreHardwareMonitorLib ber-driver, suhu core akurat")
+        }
+        Some(TempSource::Counter) => {
+            println!("cpu: COUNTER -> zona termal Windows tanpa admin (perkiraan, bukan core)")
+        }
         Some(TempSource::Lhm) => println!("cpu: LHM  -> suhu core akurat tersedia"),
         Some(TempSource::Acpi) => {
             println!("cpu: ACPI -> thermal zone sistem, bisa bukan suhu core")
@@ -118,6 +124,8 @@ fn line(label: &str, value: Option<&str>) {
 
 fn source_label(source: Option<TempSource>) -> &'static str {
     match source {
+        Some(TempSource::Helper) => "helper",
+        Some(TempSource::Counter) => "counter",
         Some(TempSource::Lhm) => "lhm",
         Some(TempSource::Acpi) => "acpi",
         Some(TempSource::Nvml) => "nvml",

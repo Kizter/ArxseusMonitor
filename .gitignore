@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Helper .NET
+helper/ArxseusHelper/bin/
+helper/ArxseusHelper/obj/

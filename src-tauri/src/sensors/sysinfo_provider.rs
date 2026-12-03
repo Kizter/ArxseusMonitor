@@ -73,9 +73,22 @@ impl SensorProvider for SysinfoProvider {
             })
             .unwrap_or_default();
 
+        // Core tersibuk: membedakan CPU "penuh" dari satu thread yang mentok
+        // (bottleneck single-thread) untuk Bottleneck Detective.
+        let max_core = cpus.iter().map(|cpu| cpu.usage()).reduce(f32::max);
+        let clocks: Vec<f32> = cpus
+            .iter()
+            .map(|cpu| cpu.frequency() as f32)
+            .filter(|mhz| *mhz > 0.0)
+            .collect();
+        let cpu_clock_mhz =
+            (!clocks.is_empty()).then(|| clocks.iter().sum::<f32>() / clocks.len() as f32);
+
         Ok(PartialMetrics {
             cpu_brand,
             cpu_cores: (!cpus.is_empty()).then_some(cpus.len()),
+            cpu_max_core_pct: max_core,
+            cpu_clock_mhz,
             cpu_usage_pct: Some(sys.global_cpu_usage()),
             ram_used_bytes: Some(sys.used_memory()),
             ram_total_bytes: Some(sys.total_memory()),

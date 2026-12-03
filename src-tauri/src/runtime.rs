@@ -4,23 +4,38 @@
 //! mengirim `level` dan `reasonKey`; label menu dan tooltip dikirim balik oleh
 //! React lewat `configure_tray` / `set_tray_tooltip` saat bahasa berubah.
 
+use crate::analysis::{self, Answer, Bottleneck, PerfAnalysis};
+use crate::energy::EnergyReport;
 use crate::health::Level;
-use crate::monitor::model::Snapshot;
-use crate::monitor::poller::{self, MonitorHandle};
-use crate::settings::{self, Settings};
+use crate::hwinfo::battery::BatteryHealth;
+use crate::hwinfo::cache::CacheReport;
+use crate::hwinfo::netspeed::SpeedResult;
+use crate::hwinfo::specs::Specs;
+use crate::hwinfo::storage::StorageScan;
+use crate::hwinfo;
+use crate::monitor::model::{now_ms, Snapshot};
+use crate::monitor::poller::{self, MonitorHandle, SharedState};
+use crate::sensors::helper::{self, HelperStatus};
+use crate::sensors::perf_worker;
+use crate::session::{self, SessionFile, SessionHeader};
+use crate::settings::{self, OverlayCorner, Settings};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 pub const TRAY_ID: &str = "main";
 pub const WINDOW_LABEL: &str = "main";
+pub const OVERLAY_LABEL: &str = "overlay";
 
+const MENU_OVERLAY: &str = "overlay";
 const MENU_OPEN: &str = "open";
 const MENU_SETTINGS: &str = "settings";
 const MENU_QUIT: &str = "quit";
@@ -35,6 +50,8 @@ pub struct Runtime {
     simulate_missing_temp: AtomicBool,
     /// Level ikon tray terakhir, supaya ikon tidak digambar ulang tiap 2 detik.
     last_level: AtomicU8,
+    /// Riwayat, pelacak daya, dan perekam sesi; bertahan saat poller di-restart.
+    shared: Arc<SharedState>,
 }
 
 impl Runtime {
@@ -45,6 +62,7 @@ impl Runtime {
             monitor: Mutex::new(None),
             simulate_missing_temp: AtomicBool::new(simulate_missing_temp),
             last_level: AtomicU8::new(UNSET_LEVEL),
+            shared: Arc::new(SharedState::new()),
         }
     }
 }
@@ -64,6 +82,7 @@ fn level_code(level: Level) -> u8 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrayLabels {
     pub open: String,
+    pub overlay: String,
     pub settings: String,
     pub quit: String,
 }
@@ -142,7 +161,7 @@ fn place_window(window: &WebviewWindow) {
     let origin = monitor.position();
     let scale = window.scale_factor().unwrap_or(1.0);
     let size = window.outer_size().unwrap_or_else(|_| {
-        PhysicalSize::new((360.0 * scale) as u32, (520.0 * scale) as u32)
+        PhysicalSize::new((460.0 * scale) as u32, (700.0 * scale) as u32)
     });
 
     // 12 px dari tepi kanan, 56 px dari bawah (perkiraan taskbar Windows).
@@ -153,6 +172,177 @@ fn place_window(window: &WebviewWindow) {
     let y = origin.y + area.height as i32 - size.height as i32 - taskbar;
 
     let _ = window.set_position(PhysicalPosition::new(x.max(origin.x), y.max(origin.y)));
+}
+
+// ------------------------------------------------------------------ overlay
+
+/// Jumlah baris overlay sesuai pilihan pengguna (minimal satu).
+fn overlay_rows(settings: &Settings) -> u32 {
+    [
+        settings.overlay_fps,
+        settings.overlay_load,
+        settings.overlay_cpu_temp,
+        settings.overlay_gpu_temp,
+    ]
+    .iter()
+    .filter(|on| **on)
+    .count()
+    .max(1) as u32
+}
+
+/// Overlay: jendela transparan, selalu di atas, dan tembus klik. Hanya tampil di
+/// atas game mode **borderless/windowed**; game fullscreen eksklusif menimpanya
+/// (batasan semua overlay non-hook, dicatat di README).
+fn build_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let window = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("index.html".into()))
+        .title("ArxseusMonitor Overlay")
+        .inner_size(230.0, 100.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+
+    let _ = window.set_ignore_cursor_events(true);
+    Ok(window)
+}
+
+fn layout_overlay(window: &WebviewWindow, settings: &Settings) {
+    let rows = overlay_rows(settings);
+    let (width, height) = (230.0_f64, 18.0 + 22.0 * f64::from(rows));
+    let _ = window.set_size(LogicalSize::new(width, height));
+
+    let monitor = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.current_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let (w, h) = ((width * scale) as i32, (height * scale) as i32);
+    let area = monitor.size();
+    let origin = monitor.position();
+    let margin = (16.0 * scale) as i32;
+    let taskbar = (56.0 * scale) as i32;
+
+    let right = origin.x + area.width as i32 - w - margin;
+    let bottom = origin.y + area.height as i32 - h - taskbar;
+    let (x, y) = match settings.overlay_corner {
+        OverlayCorner::Tl => (origin.x + margin, origin.y + margin),
+        OverlayCorner::Tr => (right, origin.y + margin),
+        OverlayCorner::Bl => (origin.x + margin, bottom),
+        OverlayCorner::Br => (right, bottom),
+    };
+
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Samakan jendela overlay dengan settings (idempotent).
+pub fn apply_overlay(app: &AppHandle, settings: &Settings) {
+    let existing = app.get_webview_window(OVERLAY_LABEL);
+
+    if !settings.overlay_enabled {
+        if let Some(window) = existing {
+            let _ = window.hide();
+        }
+        return;
+    }
+
+    let window = match existing {
+        Some(window) => window,
+        None => match build_overlay(app) {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("[overlay] gagal membuat jendela: {error}");
+                return;
+            }
+        },
+    };
+
+    layout_overlay(&window, settings);
+    let _ = window.show();
+}
+
+fn toggle_overlay(app: &AppHandle) {
+    let mut next = app
+        .state::<Runtime>()
+        .settings
+        .lock()
+        .map(|settings| settings.clone())
+        .unwrap_or_default();
+    next.overlay_enabled = !next.overlay_enabled;
+
+    if let Err(error) = apply_settings(app, next) {
+        eprintln!("[overlay] gagal menyimpan: {error}");
+    }
+}
+
+// ------------------------------------------------------------------- helper
+
+fn find_helper_exe(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("helper").join(helper::EXE_NAME));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("helper").join(helper::EXE_NAME));
+        }
+    }
+    // Mode dev: helper dibangun ke `src-tauri/helper`.
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("helper")
+            .join(helper::EXE_NAME),
+    );
+
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// Nyalakan/matikan helper sesuai settings. UAC muncul di sini, jadi
+/// peluncuran dilakukan di thread latar.
+pub fn apply_helper(app: &AppHandle, settings: &Settings) {
+    let out = helper::default_out_path();
+
+    if !settings.use_lhm_driver {
+        helper::request_stop(&out);
+        helper::set_last_error(None);
+        return;
+    }
+
+    let Some(exe) = find_helper_exe(app) else {
+        helper::set_last_error(Some(
+            "ArxseusHelper.exe tidak ditemukan; bangun dulu dengan npm run build:helper".to_string(),
+        ));
+        return;
+    };
+
+    std::thread::spawn(move || {
+        if let Err(error) = helper::launch(&exe, &out) {
+            eprintln!("[helper] {error}");
+        }
+    });
+}
+
+fn finish_work_on_exit(app: &AppHandle) {
+    let runtime = app.state::<Runtime>();
+    let offset = perf_worker::utc_offset_min();
+
+    if let Ok(mut energy) = runtime.shared.energy.lock() {
+        let _ = energy.flush(now_ms(), offset);
+    }
+    // Sesi yang sedang direkam ikut disimpan, bukan hilang.
+    if let Ok(mut recorder) = runtime.shared.recorder.lock() {
+        let _ = recorder.stop(now_ms());
+    }
 }
 
 fn toggle_window(app: &AppHandle) {
@@ -186,12 +376,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_window(app),
+            MENU_OVERLAY => toggle_overlay(app),
             MENU_SETTINGS => {
                 show_window(app);
                 let _ = app.emit("open-settings", ());
             }
             MENU_QUIT => {
                 println!("[app] keluar dari menu tray");
+                finish_work_on_exit(app);
                 app.exit(0);
             }
             _ => {}
@@ -203,8 +395,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn spawn_monitor(app: &AppHandle, settings: Settings, simulate_missing_temp: bool) -> MonitorHandle {
     let handle = app.clone();
+    let shared = Arc::clone(&app.state::<Runtime>().shared);
 
-    poller::spawn(settings, simulate_missing_temp, move |snapshot| {
+    // FPS di overlay terasa mati bila diperbarui tiap 5 detik: saat overlay
+    // menyala, polling dipercepat ke 1 detik.
+    let mut effective = settings;
+    if effective.overlay_enabled {
+        effective.interval_secs = 1;
+    }
+
+    poller::spawn(effective, simulate_missing_temp, shared, move |snapshot| {
         let runtime = handle.state::<Runtime>();
         if let Ok(mut cache) = runtime.snapshot.lock() {
             *cache = Some(snapshot.clone());
@@ -271,6 +471,11 @@ pub fn init(app: &AppHandle, simulate_missing_temp: bool) -> tauri::Result<()> {
     build_tray(app)?;
     restart_monitor(app, &settings);
 
+    if settings.use_lhm_driver {
+        apply_helper(app, &settings);
+    }
+    apply_overlay(app, &settings);
+
     if !settings.start_minimized {
         show_window(app);
     }
@@ -298,12 +503,10 @@ pub fn get_settings(runtime: State<'_, Runtime>) -> Settings {
         .unwrap_or_default()
 }
 
-#[tauri::command]
-pub fn save_settings(
-    app: AppHandle,
-    runtime: State<'_, Runtime>,
-    settings: Settings,
-) -> Result<Settings, String> {
+/// Simpan settings dan terapkan efek sampingnya: restart poller bila perlu,
+/// nyalakan/matikan helper dan overlay, lalu beri tahu semua jendela.
+pub fn apply_settings(app: &AppHandle, settings: Settings) -> Result<Settings, String> {
+    let runtime = app.state::<Runtime>();
     let next = settings.sanitized();
 
     settings::save(&settings::default_path(), &next).map_err(|error| error.to_string())?;
@@ -319,13 +522,26 @@ pub fn save_settings(
     }
 
     let needs_restart = previous.interval_secs != next.interval_secs
-        || previous.temperature_source != next.temperature_source;
+        || previous.temperature_source != next.temperature_source
+        || previous.auto_session != next.auto_session
+        || previous.other_watts != next.other_watts
+        || previous.overlay_enabled != next.overlay_enabled;
 
     if needs_restart {
-        restart_monitor(&app, &next);
+        restart_monitor(app, &next);
     }
+    if previous.use_lhm_driver != next.use_lhm_driver {
+        apply_helper(app, &next);
+    }
+    apply_overlay(app, &next);
 
+    let _ = app.emit("settings-changed", &next);
     Ok(next)
+}
+
+#[tauri::command]
+pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    apply_settings(&app, settings)
 }
 
 /// Bangun ulang menu tray dengan label sesuai bahasa aktif.
@@ -335,11 +551,13 @@ pub fn configure_tray(app: AppHandle, labels: TrayLabels) -> Result<(), String> 
         .map_err(|error| error.to_string())?;
     let settings_item = MenuItem::with_id(&app, MENU_SETTINGS, &labels.settings, true, None::<&str>)
         .map_err(|error| error.to_string())?;
+    let overlay = MenuItem::with_id(&app, MENU_OVERLAY, &labels.overlay, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
     let quit =
         MenuItem::with_id(&app, MENU_QUIT, &labels.quit, true, None::<&str>)
             .map_err(|error| error.to_string())?;
 
-    let menu = Menu::with_items(&app, &[&open, &settings_item, &quit])
+    let menu = Menu::with_items(&app, &[&open, &overlay, &settings_item, &quit])
         .map_err(|error| error.to_string())?;
 
     let tray = app
@@ -357,6 +575,212 @@ pub fn set_tray_tooltip(app: AppHandle, text: String) -> Result<(), String> {
 
     tray.set_tooltip(Some(text))
         .map_err(|error| error.to_string())
+}
+
+// ------------------------------------------------------ command pemindaian
+
+/// Jalankan pekerjaan blocking (WMI, berkas) di luar thread UI.
+async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_specs() -> Result<Specs, String> {
+    blocking(hwinfo::specs::collect).await
+}
+
+#[tauri::command]
+pub async fn get_storage_scan() -> Result<StorageScan, String> {
+    blocking(hwinfo::storage::scan).await
+}
+
+#[tauri::command]
+pub async fn get_battery_health() -> Result<BatteryHealth, String> {
+    blocking(hwinfo::battery::read).await
+}
+
+#[tauri::command]
+pub async fn get_cache_report() -> Result<CacheReport, String> {
+    blocking(hwinfo::cache::report).await
+}
+
+#[tauri::command]
+pub async fn open_cache_folder(key: String) -> Result<(), String> {
+    blocking(move || hwinfo::cache::open_folder(&key)).await?
+}
+
+/// Tes kecepatan: hanya berjalan saat dipanggil pengguna (D32). Fase
+/// ("latency" → "download" → "upload") dikirim lewat event `speedtest-progress`.
+#[tauri::command]
+pub async fn run_speed_test(app: AppHandle) -> Result<SpeedResult, String> {
+    blocking(move || {
+        hwinfo::netspeed::run(|phase| {
+            let _ = app.emit("speedtest-progress", phase);
+        })
+    })
+    .await
+}
+
+// -------------------------------------------------- command analisis & daya
+
+#[tauri::command]
+pub fn get_energy(runtime: State<'_, Runtime>) -> Result<EnergyReport, String> {
+    let settings = runtime
+        .settings
+        .lock()
+        .map_err(|_| "settings terkunci".to_string())?
+        .clone();
+    let current_w = runtime
+        .snapshot
+        .lock()
+        .ok()
+        .and_then(|snapshot| snapshot.as_ref().and_then(|s| s.power.total_w));
+    let energy = runtime
+        .shared
+        .energy
+        .lock()
+        .map_err(|_| "pelacak daya terkunci".to_string())?;
+
+    Ok(energy.report(
+        now_ms(),
+        perf_worker::utc_offset_min(),
+        current_w,
+        settings.tariff_per_kwh,
+        &settings.currency,
+    ))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisReport {
+    pub performance: PerfAnalysis,
+    pub bottleneck: Bottleneck,
+    pub history_secs: u64,
+}
+
+#[tauri::command]
+pub fn get_analysis(runtime: State<'_, Runtime>) -> Result<Option<AnalysisReport>, String> {
+    let Some(snapshot) = runtime
+        .snapshot
+        .lock()
+        .map_err(|_| "snapshot terkunci".to_string())?
+        .clone()
+    else {
+        return Ok(None);
+    };
+    let history = runtime
+        .shared
+        .history
+        .lock()
+        .map_err(|_| "riwayat terkunci".to_string())?;
+
+    Ok(Some(AnalysisReport {
+        performance: analysis::analyze(&snapshot, &history),
+        bottleneck: analysis::bottleneck(&snapshot, &history),
+        history_secs: history.span_secs(analysis::HISTORY_CAP),
+    }))
+}
+
+/// "Ask My PC". `question` berupa teks bebas, atau `@<intent>` dari tombol
+/// pertanyaan cepat (mis. `@why_slow`).
+#[tauri::command]
+pub fn ask_pc(runtime: State<'_, Runtime>, question: String) -> Result<Answer, String> {
+    let snapshot = runtime
+        .snapshot
+        .lock()
+        .map_err(|_| "snapshot terkunci".to_string())?
+        .clone()
+        .ok_or_else(|| "data hardware belum terbaca".to_string())?;
+    let history = runtime
+        .shared
+        .history
+        .lock()
+        .map_err(|_| "riwayat terkunci".to_string())?;
+
+    let intent = match question.strip_prefix('@') {
+        Some(key) => key.to_string(),
+        None => analysis::detect_intent(&question).unwrap_or("unknown").to_string(),
+    };
+
+    Ok(analysis::answer(&intent, &snapshot, &history))
+}
+
+// ------------------------------------------------------ command sesi game
+
+#[tauri::command]
+pub async fn list_sessions() -> Result<Vec<SessionHeader>, String> {
+    let dir = session::default_dir();
+    blocking(move || session::list(&dir)).await
+}
+
+#[tauri::command]
+pub async fn get_session(id: String) -> Result<SessionFile, String> {
+    let dir = session::default_dir();
+    blocking(move || session::load(&dir, &id)).await?
+}
+
+#[tauri::command]
+pub async fn delete_session(id: String) -> Result<(), String> {
+    let dir = session::default_dir();
+    blocking(move || session::delete(&dir, &id)).await?
+}
+
+/// Mulai rekam manual. `false` bila sudah ada sesi berjalan.
+#[tauri::command]
+pub fn start_session(runtime: State<'_, Runtime>) -> Result<bool, String> {
+    let game = runtime
+        .snapshot
+        .lock()
+        .ok()
+        .and_then(|snapshot| snapshot.as_ref().and_then(|s| s.fps.as_ref().map(|f| f.process.clone())));
+    let mut recorder = runtime
+        .shared
+        .recorder
+        .lock()
+        .map_err(|_| "perekam terkunci".to_string())?;
+
+    Ok(recorder.start(now_ms(), game, false))
+}
+
+/// Hentikan rekaman; mengembalikan id sesi bila cukup panjang untuk disimpan.
+#[tauri::command]
+pub fn stop_session(runtime: State<'_, Runtime>) -> Result<Option<String>, String> {
+    let mut recorder = runtime
+        .shared
+        .recorder
+        .lock()
+        .map_err(|_| "perekam terkunci".to_string())?;
+
+    Ok(recorder.stop(now_ms()).map(|file| file.id))
+}
+
+// -------------------------------------------------------- command helper
+
+#[tauri::command]
+pub fn get_helper_status(app: AppHandle) -> HelperStatus {
+    helper::status(find_helper_exe(&app).as_deref())
+}
+
+/// Nyalakan helper. Bila pengaturan sudah menyala (mis. UAC sebelumnya
+/// dibatalkan) helper hanya dijalankan ulang; bila belum, menyimpan pengaturan
+/// sudah memicu peluncuran (satu kali UAC, bukan dua).
+#[tauri::command]
+pub fn start_helper(app: AppHandle, runtime: State<'_, Runtime>) -> Result<(), String> {
+    let mut settings = runtime
+        .settings
+        .lock()
+        .map_err(|_| "settings terkunci".to_string())?
+        .clone();
+
+    if settings.use_lhm_driver {
+        apply_helper(&app, &settings);
+        return Ok(());
+    }
+
+    settings.use_lhm_driver = true;
+    apply_settings(&app, settings).map(|_| ())
 }
 
 // --------------------------------------------------------------- lifecycle

@@ -10,12 +10,17 @@
 //! - provider yang gagal 5x berturut-turut dilewati selama 5 menit;
 //! - jeda > 10 detik (sleep/resume) menghapus riwayat level.
 
+use crate::analysis::{History, Sample};
+use crate::energy::EnergyTracker;
 use crate::monitor::model::{now_ms, Engine, Snapshot};
 use crate::sensors::breaker::Breaker;
-use crate::sensors::{default_providers, PartialMetrics, SensorProvider};
+use crate::sensors::perf_worker;
+use crate::sensors::{providers_for, PartialMetrics, SensorProvider};
+use crate::session::{self, SessionRecorder};
 use crate::settings::{Settings, TempPreference};
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -28,6 +33,39 @@ pub const STARTUP_BUDGET: Duration = Duration::from_secs(2);
 pub const SLEEP_GAP: Duration = Duration::from_secs(10);
 /// Panjang potongan tidur agar `stop()` tidak menunggu lama.
 const SLEEP_SLICE: Duration = Duration::from_millis(100);
+
+pub use crate::sensors::provider_enabled;
+
+/// State yang hidup lebih lama daripada satu `Monitor`: riwayat singkat untuk
+/// analisis, pelacak daya, dan perekam sesi game. Dibuat sekali di runtime dan
+/// dipakai ulang saat poller di-restart (ganti interval/sumber suhu), supaya
+/// riwayat dan sesi yang sedang direkam tidak hilang.
+pub struct SharedState {
+    pub history: Mutex<History>,
+    pub energy: Mutex<EnergyTracker>,
+    pub recorder: Mutex<SessionRecorder>,
+}
+
+impl SharedState {
+    pub fn new() -> Self {
+        let base = crate::settings::default_path()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+
+        Self {
+            history: Mutex::new(History::default()),
+            energy: Mutex::new(EnergyTracker::new(base.join("energy.json"))),
+            recorder: Mutex::new(SessionRecorder::new(session::default_dir())),
+        }
+    }
+}
+
+impl Default for SharedState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 struct Slot {
     provider: Box<dyn SensorProvider>,
@@ -43,19 +81,23 @@ pub struct Monitor {
     engine: Engine,
     interval: Duration,
     last_tick: Option<Instant>,
+    temp_source: TempPreference,
+    auto_session: bool,
+    shared: Arc<SharedState>,
 }
 
 impl Monitor {
     pub fn new(settings: &Settings, simulate_missing_temp: bool) -> Self {
-        let slots = default_providers()
+        Self::with_shared(settings, simulate_missing_temp, Arc::new(SharedState::new()))
+    }
+
+    pub fn with_shared(
+        settings: &Settings,
+        simulate_missing_temp: bool,
+        shared: Arc<SharedState>,
+    ) -> Self {
+        let slots = providers_for(settings.temperature_source, simulate_missing_temp)
             .into_iter()
-            .filter(|provider| {
-                provider_enabled(
-                    provider.name(),
-                    settings.temperature_source,
-                    simulate_missing_temp,
-                )
-            })
             .map(|provider| Slot {
                 provider,
                 breaker: Breaker::new(),
@@ -64,11 +106,17 @@ impl Monitor {
             })
             .collect();
 
+        let mut engine = Engine::new(settings.interval_ms());
+        engine.set_other_watts(settings.other_watts);
+
         Self {
             slots,
-            engine: Engine::new(settings.interval_ms()),
+            engine,
             interval: Duration::from_millis(settings.interval_ms()),
             last_tick: None,
+            temp_source: settings.temperature_source,
+            auto_session: settings.auto_session,
+            shared,
         }
     }
 
@@ -136,29 +184,28 @@ impl Monitor {
             slot.breaker.record(healthy, read_start + elapsed);
         }
 
-        self.engine.update(&merged, now_ms())
-    }
-}
+        // Suhu CPU "Nonaktif" berlaku untuk semua sumber, termasuk helper.
+        if self.temp_source == TempPreference::Off {
+            merged.cpu_temp_c = None;
+            merged.cpu_temp_source = None;
+        }
 
-/// Provider mana yang ikut dipanggil untuk preferensi suhu tertentu.
-/// NVML selalu jalan karena ia satu-satunya sumber suhu GPU.
-///
-/// Mode simulasi (`--simulate-missing-temp`) mematikan **semua** sumber suhu,
-/// termasuk NVML, supaya demo "sensor hilang" memperlihatkan dua kartu suhu
-/// tanpa angka palsu.
-pub fn provider_enabled(
-    name: &str,
-    preference: TempPreference,
-    simulate_missing_temp: bool,
-) -> bool {
-    if simulate_missing_temp && matches!(name, "lhm_wmi" | "thermal_wmi" | "nvml") {
-        return false;
-    }
+        let mut snapshot = self.engine.update(&merged, now_ms());
 
-    match name {
-        "lhm_wmi" => matches!(preference, TempPreference::Auto | TempPreference::Lhm),
-        "thermal_wmi" => matches!(preference, TempPreference::Auto | TempPreference::Acpi),
-        _ => true,
+        if let Ok(mut history) = self.shared.history.lock() {
+            history.push(Sample::from_snapshot(&snapshot));
+        }
+
+        if let Ok(mut energy) = self.shared.energy.lock() {
+            energy.add(snapshot.at, snapshot.power.total_w, perf_worker::utc_offset_min());
+        }
+
+        if let Ok(mut recorder) = self.shared.recorder.lock() {
+            let _ = recorder.on_tick(&snapshot, &merged.fps_seconds, self.auto_session);
+            snapshot.session = recorder.status(snapshot.at);
+        }
+
+        snapshot
     }
 }
 
@@ -195,7 +242,12 @@ impl Drop for MonitorHandle {
 ///
 /// `Settings` yang dipindahkan (bukan `Monitor`) supaya inisialisasi NVML/WMI
 /// terjadi di thread poller — koneksi WMI tidak boleh dibuat di thread lain.
-pub fn spawn<F>(settings: Settings, simulate_missing_temp: bool, on_snapshot: F) -> MonitorHandle
+pub fn spawn<F>(
+    settings: Settings,
+    simulate_missing_temp: bool,
+    shared: Arc<SharedState>,
+    on_snapshot: F,
+) -> MonitorHandle
 where
     F: Fn(Snapshot) + Send + 'static,
 {
@@ -205,7 +257,7 @@ where
     let thread = thread::Builder::new()
         .name("monitor".into())
         .spawn(move || {
-            let mut monitor = Monitor::new(&settings, simulate_missing_temp);
+            let mut monitor = Monitor::with_shared(&settings, simulate_missing_temp, shared);
 
             while !flag.load(Ordering::Relaxed) {
                 let snapshot = monitor.tick();
@@ -250,6 +302,14 @@ mod tests {
         assert!(provider_enabled("sysinfo", Off, false));
         assert!(provider_enabled("nvml", Off, false));
 
+        assert!(provider_enabled("helper", Off, false), "helper juga memberi FPS/daya");
+        assert!(provider_enabled("perf_wmi", Off, false));
+
+        assert!(provider_enabled("thermal_counter", Auto, false));
+        assert!(provider_enabled("thermal_counter", Acpi, false));
+        assert!(!provider_enabled("thermal_counter", Lhm, false));
+        assert!(!provider_enabled("thermal_counter", Off, false));
+
         assert!(provider_enabled("lhm_wmi", Auto, false));
         assert!(provider_enabled("lhm_wmi", Lhm, false));
         assert!(!provider_enabled("lhm_wmi", Acpi, false));
@@ -265,7 +325,7 @@ mod tests {
     fn simulation_removes_every_temperature_source() {
         use TempPreference::Auto;
 
-        for name in ["lhm_wmi", "thermal_wmi", "nvml"] {
+        for name in ["lhm_wmi", "thermal_wmi", "thermal_counter", "nvml", "helper"] {
             assert!(
                 !provider_enabled(name, Auto, true),
                 "{name} harus dilewati saat simulasi"
@@ -281,14 +341,24 @@ mod tests {
         use TempPreference::Off;
 
         let simulated = Monitor::new(&Settings::default(), true);
-        assert_eq!(simulated.provider_names(), vec!["sysinfo"]);
+        let mut simulated_names = simulated.provider_names();
+        simulated_names.sort_unstable();
+        assert_eq!(simulated_names, vec!["perf_wmi", "sysinfo"]);
 
         let normal = Monitor::new(&Settings::default(), false);
         let mut names = normal.provider_names();
         names.sort_unstable();
         assert_eq!(
             names,
-            vec!["lhm_wmi", "nvml", "sysinfo", "thermal_wmi"],
+            vec![
+                "helper",
+                "lhm_wmi",
+                "nvml",
+                "perf_wmi",
+                "sysinfo",
+                "thermal_counter",
+                "thermal_wmi"
+            ],
             "settings default (auto) harus memakai keempat provider"
         );
 
@@ -299,7 +369,7 @@ mod tests {
         let without_cpu_temp = Monitor::new(&settings, false);
         let mut names = without_cpu_temp.provider_names();
         names.sort_unstable();
-        assert_eq!(names, vec!["nvml", "sysinfo"]);
+        assert_eq!(names, vec!["helper", "nvml", "perf_wmi", "sysinfo"]);
     }
 
     #[test]

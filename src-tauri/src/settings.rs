@@ -39,7 +39,18 @@ pub enum TempPreference {
     Off,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Sudut layar tempat overlay game ditempel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayCorner {
+    Tl,
+    #[default]
+    Tr,
+    Bl,
+    Br,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub language: Language,
@@ -48,7 +59,28 @@ pub struct Settings {
     pub start_minimized: bool,
     /// Apakah layar penjelasan pertama kali sudah ditutup pengguna.
     pub intro_seen: bool,
+    /// Jalankan helper LibreHardwareMonitor (driver, butuh UAC) untuk suhu CPU,
+    /// kipas, daya, dan FPS. Default mati: aplikasi tidak pernah meminta
+    /// elevasi tanpa persetujuan eksplisit pengguna (D30).
+    pub use_lhm_driver: bool,
+    pub overlay_enabled: bool,
+    pub overlay_corner: OverlayCorner,
+    pub overlay_fps: bool,
+    pub overlay_cpu_temp: bool,
+    pub overlay_gpu_temp: bool,
+    pub overlay_load: bool,
+    /// Tarif listrik per kWh dan kode mata uangnya (default: tarif R1/1.300 VA).
+    pub tariff_per_kwh: f64,
+    pub currency: String,
+    /// Perkiraan daya komponen yang tidak terukur (mobo, SSD, kipas, RAM) dalam
+    /// watt. Dipakai pelacak daya dan ditandai sebagai perkiraan di UI.
+    pub other_watts: f64,
+    /// Rekam sesi game otomatis saat FPS terdeteksi.
+    pub auto_session: bool,
 }
+
+pub const DEFAULT_TARIFF: f64 = 1444.70;
+pub const DEFAULT_OTHER_WATTS: f64 = 30.0;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -58,6 +90,17 @@ impl Default for Settings {
             temperature_source: TempPreference::Auto,
             start_minimized: false,
             intro_seen: false,
+            use_lhm_driver: false,
+            overlay_enabled: false,
+            overlay_corner: OverlayCorner::Tr,
+            overlay_fps: true,
+            overlay_cpu_temp: true,
+            overlay_gpu_temp: true,
+            overlay_load: true,
+            tariff_per_kwh: DEFAULT_TARIFF,
+            currency: "IDR".to_string(),
+            other_watts: DEFAULT_OTHER_WATTS,
+            auto_session: true,
         }
     }
 }
@@ -69,6 +112,24 @@ impl Settings {
         if !ALLOWED_INTERVALS.contains(&self.interval_secs) {
             self.interval_secs = DEFAULT_INTERVAL_SECS;
         }
+        if !self.tariff_per_kwh.is_finite() || !(0.0..=1_000_000.0).contains(&self.tariff_per_kwh) {
+            self.tariff_per_kwh = DEFAULT_TARIFF;
+        }
+        if !self.other_watts.is_finite() || !(0.0..=1000.0).contains(&self.other_watts) {
+            self.other_watts = DEFAULT_OTHER_WATTS;
+        }
+        let currency: String = self
+            .currency
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphabetic() || *c == '$' || *c == '€' || *c == '£')
+            .take(5)
+            .collect();
+        self.currency = if currency.is_empty() {
+            "IDR".to_string()
+        } else {
+            currency.to_ascii_uppercase()
+        };
         self
     }
 
@@ -144,6 +205,14 @@ mod tests {
             temperature_source: TempPreference::Lhm,
             start_minimized: true,
             intro_seen: true,
+            use_lhm_driver: true,
+            overlay_enabled: true,
+            overlay_corner: OverlayCorner::Bl,
+            tariff_per_kwh: 1699.53,
+            currency: "IDR".to_string(),
+            other_watts: 45.0,
+            auto_session: false,
+            ..Settings::default()
         };
 
         save(&path, &settings).expect("tulis settings");
@@ -212,5 +281,27 @@ mod tests {
         assert_eq!(load(&path).interval_secs, DEFAULT_INTERVAL_SECS);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_numbers_fall_back_to_defaults() {
+        let settings = Settings {
+            tariff_per_kwh: f64::NAN,
+            other_watts: -5.0,
+            currency: "  ".to_string(),
+            ..Settings::default()
+        }
+        .sanitized();
+
+        assert_eq!(settings.tariff_per_kwh, DEFAULT_TARIFF);
+        assert_eq!(settings.other_watts, DEFAULT_OTHER_WATTS);
+        assert_eq!(settings.currency, "IDR");
+    }
+
+    #[test]
+    fn new_features_are_off_by_default() {
+        let settings = Settings::default();
+        assert!(!settings.use_lhm_driver, "elevasi harus opt-in");
+        assert!(!settings.overlay_enabled);
     }
 }

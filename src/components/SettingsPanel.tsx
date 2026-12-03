@@ -1,15 +1,94 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Dictionary } from "../lib/i18n";
-import type { Language, Settings, TempPreference } from "../lib/types";
+import { translator } from "../lib/text";
+import type {
+  HelperStatus,
+  Language,
+  OverlayCorner,
+  Settings,
+  TempPreference,
+} from "../lib/types";
+import { Button } from "./ui";
 
 type Props = {
   dict: Dictionary;
   settings: Settings;
   /** Berapa kali penyimpanan gagal berturut-turut; 0 = tidak ada galat. */
   saveError: number;
+  helper: HelperStatus | null;
   onChange: (patch: Partial<Settings>) => void;
+  onStartHelper: () => void;
 };
+
+const CORNERS: OverlayCorner[] = ["tl", "tr", "bl", "br"];
+
+/**
+ * Kolom angka yang baru disimpan saat selesai diedit (blur/Enter), bukan tiap
+ * ketukan tombol — supaya tidak menulis berkas settings dan me-restart poller
+ * berkali-kali sambil mengetik.
+ */
+function NumberField({
+  id,
+  label,
+  hint,
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = Number(draft.replace(",", "."));
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.min(max, Math.max(min, parsed));
+      setDraft(String(clamped));
+      if (clamped !== value) onCommit(clamped);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <div className="mt-2.5 first:mt-0">
+      <label className="text-sm font-semibold" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+        step={step}
+        className="mt-1.5 w-full rounded-md border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-sm text-ink focus:border-accent focus:ring-2 focus:ring-accent focus:outline-none"
+      />
+      <p id={`${id}-hint`} className="mt-1 text-sm text-muted">
+        {hint}
+      </p>
+    </div>
+  );
+}
 
 // `lang` dipasang pada tiap opsi supaya nama bahasa diucapkan dengan fonetik
 // bahasanya sendiri, bukan fonetik bahasa UI yang sedang aktif.
@@ -25,7 +104,15 @@ const FIELD =
 
 const ROW = "border-b border-line-muted px-3 py-3 last:border-b-0";
 
-export function SettingsPanel({ dict, settings, saveError, onChange }: Props) {
+export function SettingsPanel({
+  dict,
+  settings,
+  saveError,
+  helper,
+  onChange,
+  onStartHelper,
+}: Props) {
+  const t = translator(dict, settings.language);
   const errorRef = useRef<HTMLParagraphElement>(null);
 
   // Pesan galat ada di dasar panel yang bisa digulir; tanpa ini pengguna
@@ -140,6 +227,159 @@ export function SettingsPanel({ dict, settings, saveError, onChange }: Props) {
         >
           {dict.settings.startMinimizedHint}
         </p>
+      </div>
+
+      <div className={ROW}>
+        <label
+          className="flex min-h-6 items-center gap-2.5 text-sm font-semibold"
+          htmlFor="setting-driver"
+        >
+          <input
+            id="setting-driver"
+            type="checkbox"
+            className="h-5 w-5 accent-accent"
+            aria-describedby="setting-driver-note"
+            checked={settings.useLhmDriver}
+            onChange={(event) => onChange({ useLhmDriver: event.target.checked })}
+          />
+          {t("settings.driver")}
+        </label>
+        <p id="setting-driver-note" className="mt-1.5 text-sm text-muted">
+          {t("settings.driverNote")}
+        </p>
+        {settings.useLhmDriver ? (
+          <div className="mt-2" role="status">
+            <p className="text-sm">
+              {helper === null
+                ? t("settings.helperUnknown")
+                : !helper.found
+                  ? t("settings.helperMissing")
+                  : helper.running
+                    ? helper.driverOk
+                      ? t("settings.helperOk")
+                      : t("settings.helperNoDriver")
+                    : t("settings.helperStopped")}
+            </p>
+            {helper?.running ? (
+              <p className="text-sm text-muted">
+                {helper.fpsEnabled
+                  ? t("settings.fpsOk")
+                  : t("settings.fpsOff", { error: helper.fpsError ?? "—" })}
+              </p>
+            ) : null}
+            {helper?.lastError ? (
+              <p className="mt-1 text-sm text-danger">{helper.lastError}</p>
+            ) : null}
+            {helper && helper.found && !helper.running ? (
+              <div className="mt-2">
+                <Button onClick={onStartHelper}>{t("settings.helperStart")}</Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className={ROW}>
+        <label
+          className="flex min-h-6 items-center gap-2.5 text-sm font-semibold"
+          htmlFor="setting-overlay"
+        >
+          <input
+            id="setting-overlay"
+            type="checkbox"
+            className="h-5 w-5 accent-accent"
+            aria-describedby="setting-overlay-note"
+            checked={settings.overlayEnabled}
+            onChange={(event) => onChange({ overlayEnabled: event.target.checked })}
+          />
+          {t("settings.overlay")}
+        </label>
+        <p id="setting-overlay-note" className="mt-1.5 text-sm text-muted">
+          {t("settings.overlayNote")}
+        </p>
+
+        <label className="mt-2.5 block text-sm font-semibold" htmlFor="setting-overlay-corner">
+          {t("settings.overlayCorner")}
+        </label>
+        <select
+          id="setting-overlay-corner"
+          className={FIELD}
+          value={settings.overlayCorner}
+          onChange={(event) => onChange({ overlayCorner: event.target.value as OverlayCorner })}
+        >
+          {CORNERS.map((corner) => (
+            <option key={corner} value={corner}>
+              {t(`p.corner.${corner}`)}
+            </option>
+          ))}
+        </select>
+
+        {(
+          [
+            ["overlayFps", "settings.overlayFps"],
+            ["overlayLoad", "settings.overlayLoad"],
+            ["overlayCpuTemp", "settings.overlayCpuTemp"],
+            ["overlayGpuTemp", "settings.overlayGpuTemp"],
+          ] as const
+        ).map(([field, label]) => (
+          <label
+            key={field}
+            className="mt-2 flex min-h-6 items-center gap-2.5 text-sm"
+            htmlFor={`setting-${field}`}
+          >
+            <input
+              id={`setting-${field}`}
+              type="checkbox"
+              className="h-5 w-5 accent-accent"
+              checked={settings[field]}
+              onChange={(event) =>
+                onChange({ [field]: event.target.checked } as Partial<Settings>)
+              }
+            />
+            {t(label)}
+          </label>
+        ))}
+      </div>
+
+      <div className={ROW}>
+        <p className="mb-2 text-sm font-semibold">{t("settings.power")}</p>
+        <NumberField
+          id="setting-tariff"
+          label={t("settings.tariff")}
+          hint={t("settings.tariffHint")}
+          value={settings.tariffPerKwh}
+          min={0}
+          max={1_000_000}
+          step={1}
+          onCommit={(value) => onChange({ tariffPerKwh: value })}
+        />
+        <div className="mt-2.5">
+          <label className="text-sm font-semibold" htmlFor="setting-currency">
+            {t("settings.currency")}
+          </label>
+          <select
+            id="setting-currency"
+            className={FIELD}
+            value={settings.currency}
+            onChange={(event) => onChange({ currency: event.target.value })}
+          >
+            {["IDR", "USD", "EUR", "MYR", "SGD"].map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+        </div>
+        <NumberField
+          id="setting-other-watts"
+          label={t("settings.otherWatts")}
+          hint={t("settings.otherWattsHint")}
+          value={settings.otherWatts}
+          min={0}
+          max={1000}
+          step={1}
+          onCommit={(value) => onChange({ otherWatts: value })}
+        />
       </div>
 
       {saveError > 0 ? (
