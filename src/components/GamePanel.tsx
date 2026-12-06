@@ -104,6 +104,7 @@ export function GamePanel({ language, snapshot, settings, onChange, onOpenSettin
             {recording ? t("game.stop") : t("game.start")}
           </Button>
         </div>
+        <p className="mt-1 text-sm text-muted">{t("game.minLength")}</p>
 
         <label className="mt-3 flex min-h-6 items-center gap-2.5 text-sm font-semibold" htmlFor="auto-session">
           <input

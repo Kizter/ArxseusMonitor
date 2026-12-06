@@ -54,7 +54,15 @@ const NULL_DEVICE: &str = "/dev/null";
 fn curl(args: &[&str], format: &str) -> Result<Vec<f64>, &'static str> {
     let mut command = Command::new("curl.exe");
     command
-        .args(["-s", "-o", NULL_DEVICE, "--max-time", MAX_SECONDS, "-w", format])
+        .args([
+            "-s",
+            "-o",
+            NULL_DEVICE,
+            "--max-time",
+            MAX_SECONDS,
+            "-w",
+            format,
+        ])
         .args(args);
     silent(&mut command);
 
@@ -88,7 +96,10 @@ pub fn jitter(samples: &[f64]) -> Option<f64> {
     if samples.len() < 2 {
         return None;
     }
-    let total: f64 = samples.windows(2).map(|pair| (pair[1] - pair[0]).abs()).sum();
+    let total: f64 = samples
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .sum();
     Some(total / (samples.len() - 1) as f64)
 }
 
@@ -144,7 +155,10 @@ pub fn run(progress: impl Fn(&'static str)) -> SpeedResult {
     if let Ok(path) = upload_file() {
         let up_url = format!("https://{HOST}/__up");
         let file_arg = format!("@{}", path.to_string_lossy());
-        if let Ok(values) = curl(&["--data-binary", file_arg.as_str(), up_url.as_str()], "%{speed_upload}") {
+        if let Ok(values) = curl(
+            &["--data-binary", file_arg.as_str(), up_url.as_str()],
+            "%{speed_upload}",
+        ) {
             result.upload_mbps = values.first().copied().and_then(mbps);
         }
         let _ = std::fs::remove_file(path);

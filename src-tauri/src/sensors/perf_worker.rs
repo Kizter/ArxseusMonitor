@@ -57,7 +57,10 @@ pub fn shared() -> Arc<Mutex<PerfShared>> {
 }
 
 pub fn utc_offset_min() -> i32 {
-    shared().lock().map(|state| state.utc_offset_min).unwrap_or(0)
+    shared()
+        .lock()
+        .map(|state| state.utc_offset_min)
+        .unwrap_or(0)
 }
 
 // ------------------------------------------------------------------ baris WMI
@@ -158,7 +161,11 @@ pub fn group_processes(rows: Vec<(String, u64, u64)>) -> Vec<ProcessInfo> {
     }
 
     let mut list: Vec<ProcessInfo> = grouped.into_values().collect();
-    list.sort_by(|a, b| b.ram_bytes.cmp(&a.ram_bytes).then_with(|| a.name.cmp(&b.name)));
+    list.sort_by(|a, b| {
+        b.ram_bytes
+            .cmp(&a.ram_bytes)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     list.truncate(MAX_PROCESSES);
     list
 }
@@ -330,7 +337,7 @@ fn run(shared: Arc<Mutex<PerfShared>>) {
             None
         };
 
-        let offset = if round % 150 == 0 {
+        let offset = if round.is_multiple_of(150) {
             read_utc_offset()
         } else {
             None

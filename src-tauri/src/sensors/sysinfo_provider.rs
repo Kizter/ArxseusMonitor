@@ -4,7 +4,7 @@
 //! `System` gagal dibuat, ia melaporkan error dan provider lain tetap jalan.
 
 use crate::sensors::{DiskInfo, PartialMetrics, SensorError, SensorProvider, SensorResult};
-use sysinfo::{Disks, System, MINIMUM_CPU_UPDATE_INTERVAL};
+use sysinfo::{Disks, MINIMUM_CPU_UPDATE_INTERVAL, System};
 
 pub struct SysinfoProvider {
     sys: Option<System>,

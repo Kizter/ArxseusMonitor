@@ -5,7 +5,6 @@ export type TabKey =
   | "specs"
   | "storage"
   | "analysis"
-  | "ask"
   | "power"
   | "game"
   | "network";
@@ -15,7 +14,6 @@ export const TABS: TabKey[] = [
   "specs",
   "storage",
   "analysis",
-  "ask",
   "power",
   "game",
   "network",
@@ -54,37 +52,39 @@ export function TabBar({ active, labels, ariaLabel, onSelect }: Props) {
   };
 
   return (
-    <div
-      role="tablist"
-      aria-label={ariaLabel}
-      className="flex gap-1 overflow-x-auto border-b border-line px-2 py-1.5"
-    >
-      {TABS.map((tab, index) => {
-        const selected = tab === active;
-        return (
-          <button
-            key={tab}
-            ref={(element) => {
-              refs.current[tab] = element;
-            }}
-            type="button"
-            role="tab"
-            id={`tab-${tab}`}
-            aria-selected={selected}
-            aria-controls="tab-panel"
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onSelect(tab)}
-            onKeyDown={(event) => onKeyDown(event, index)}
-            className={`shrink-0 rounded-md border px-2.5 py-1 text-sm transition-colors duration-[80ms] ${
-              selected
-                ? "border-line bg-overlay font-semibold text-ink shadow-[inset_0_-2px_0_0_var(--color-accent)]"
-                : "border-transparent text-muted hover:bg-surface hover:text-ink"
-            }`}
-          >
-            {labels[tab]}
-          </button>
-        );
-      })}
+    <div className="border-b border-line">
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className="mx-auto flex w-full max-w-4xl gap-1 overflow-x-auto px-4 py-2"
+      >
+        {TABS.map((tab, index) => {
+          const selected = tab === active;
+          return (
+            <button
+              key={tab}
+              ref={(element) => {
+                refs.current[tab] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${tab}`}
+              aria-selected={selected}
+              aria-controls="tab-panel"
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onSelect(tab)}
+              onKeyDown={(event) => onKeyDown(event, index)}
+              className={`shrink-0 rounded-md border px-2.5 py-1 text-sm transition-colors duration-[80ms] ${
+                selected
+                  ? "border-line bg-overlay font-semibold text-ink shadow-[inset_0_-2px_0_0_var(--color-accent)]"
+                  : "border-transparent text-muted hover:bg-surface hover:text-ink"
+              }`}
+            >
+              {labels[tab]}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

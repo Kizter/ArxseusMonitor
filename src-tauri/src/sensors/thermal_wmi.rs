@@ -5,16 +5,13 @@
 //! sepersepuluh Kelvin.
 
 use crate::sensors::{
-    wmi_message, PartialMetrics, SensorError, SensorProvider, SensorResult, TempSource,
+    PartialMetrics, SensorError, SensorProvider, SensorResult, TempSource, wmi_message,
 };
 use serde::Deserialize;
 use wmi::WMIConnection;
 
 #[derive(Debug, Deserialize)]
-#[serde(
-    rename = "MSAcpi_ThermalZoneTemperature",
-    rename_all = "PascalCase"
-)]
+#[serde(rename = "MSAcpi_ThermalZoneTemperature", rename_all = "PascalCase")]
 struct ThermalZone {
     current_temperature: u32,
 }
@@ -50,10 +47,7 @@ impl SensorProvider for ThermalWmiProvider {
         let rows: Vec<ThermalZone> = connection
             .raw_query("SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature")
             .map_err(|error| {
-                SensorError::Unavailable(wmi_message(
-                    "baca MSAcpi_ThermalZoneTemperature",
-                    &error,
-                ))
+                SensorError::Unavailable(wmi_message("baca MSAcpi_ThermalZoneTemperature", &error))
             })?;
 
         if rows.is_empty() {

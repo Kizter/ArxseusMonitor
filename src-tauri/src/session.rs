@@ -27,8 +27,23 @@ const MAX_SAMPLES: usize = 20_000;
 
 /// Proses yang sering memunculkan FPS tinggi tetapi bukan game.
 const IGNORED: &[&str] = &[
-    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "vlc", "mpc-hc", "explorer",
-    "dwm", "teams", "discord", "spotify", "obs64", "obs32", "code", "arxseus-monitor",
+    "chrome",
+    "msedge",
+    "firefox",
+    "brave",
+    "opera",
+    "vivaldi",
+    "vlc",
+    "mpc-hc",
+    "explorer",
+    "dwm",
+    "teams",
+    "discord",
+    "spotify",
+    "obs64",
+    "obs32",
+    "code",
+    "arxseus-monitor",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,7 +270,8 @@ impl SessionRecorder {
         if self.active.is_none() && auto_enabled {
             match fps_now {
                 Some(fps) if fps.fps as f32 >= AUTO_START_FPS && !ignored(&fps.process) => {
-                    let same = matches!(&self.candidate, Some((_, process)) if process == &fps.process);
+                    let same =
+                        matches!(&self.candidate, Some((_, process)) if process == &fps.process);
                     if same {
                         let since = self.candidate.as_ref().map_or(now, |(since, _)| *since);
                         if now.saturating_sub(since) >= AUTO_START_AFTER_MS {
@@ -275,23 +291,26 @@ impl SessionRecorder {
             let dt = now.saturating_sub(active.last_at);
             active.last_at = now;
 
-            if let Some(watts) = snapshot.power.total_w {
-                if dt > 0 && dt <= 10_000 {
-                    active.watt_seconds += watts * dt as f64 / 1000.0;
-                    active.watt_time += dt as f64 / 1000.0;
-                }
+            if let Some(watts) = snapshot.power.total_w
+                && dt > 0
+                && dt <= 10_000
+            {
+                active.watt_seconds += watts * dt as f64 / 1000.0;
+                active.watt_time += dt as f64 / 1000.0;
             }
 
             for second in fps_seconds {
                 if second.frames > 0 {
-                    active.p99_weights.push((second.frames as f32, second.p99_ms));
+                    active
+                        .p99_weights
+                        .push((second.frames as f32, second.p99_ms));
                 }
             }
             // Game terdeteksi dari proses FPS pertama yang terlihat (sesi manual).
-            if active.game.is_none() {
-                if let Some(fps) = fps_now {
-                    active.game = Some(fps.process.clone());
-                }
+            if active.game.is_none()
+                && let Some(fps) = fps_now
+            {
+                active.game = Some(fps.process.clone());
             }
 
             let p99 = fps_seconds
@@ -373,8 +392,16 @@ fn finish(active: Active, ended_at: u64) -> SessionFile {
     let summary = SessionSummary {
         duration_secs: ended_at.saturating_sub(active.started_at) / 1000,
         avg_fps: avg_fps.map(r1),
-        min_fps: fps_values.iter().copied().reduce(f32::min).map(|v| r1(f64::from(v))),
-        max_fps: fps_values.iter().copied().reduce(f32::max).map(|v| r1(f64::from(v))),
+        min_fps: fps_values
+            .iter()
+            .copied()
+            .reduce(f32::min)
+            .map(|v| r1(f64::from(v))),
+        max_fps: fps_values
+            .iter()
+            .copied()
+            .reduce(f32::max)
+            .map(|v| r1(f64::from(v))),
         low1_fps: low1_fps.map(r1),
         stutter_count,
         avg_cpu: mean(samples.iter().filter_map(|s| s.cpu)).map(r1),
@@ -401,13 +428,20 @@ fn finish(active: Active, ended_at: u64) -> SessionFile {
     }
 }
 
-fn avg_where(samples: &[&SessionSample], pick: impl Fn(&SessionSample) -> Option<f32>) -> Option<f64> {
+fn avg_where(
+    samples: &[&SessionSample],
+    pick: impl Fn(&SessionSample) -> Option<f32>,
+) -> Option<f64> {
     mean(samples.iter().filter_map(|s| pick(s)))
 }
 
 /// Temuan berbasis aturan. Sebab penurunan FPS dicari dengan membandingkan sampel
 /// yang FPS-nya jatuh (< 70% rata-rata) dengan keadaan sensor di saat itu.
-pub fn insights(samples: &[SessionSample], summary: &SessionSummary, has_fps: bool) -> Vec<Finding> {
+pub fn insights(
+    samples: &[SessionSample],
+    summary: &SessionSummary,
+    has_fps: bool,
+) -> Vec<Finding> {
     let mut out: Vec<Finding> = Vec::new();
 
     if !has_fps {
@@ -459,19 +493,22 @@ pub fn insights(samples: &[SessionSample], summary: &SessionSummary, has_fps: bo
     if samples.len() >= 20 {
         let edge = samples.len() / 5;
         for (sensor, pick) in [
-            ("gpu", (|s: &SessionSample| s.gpu_temp) as fn(&SessionSample) -> Option<f32>),
+            (
+                "gpu",
+                (|s: &SessionSample| s.gpu_temp) as fn(&SessionSample) -> Option<f32>,
+            ),
             ("cpu", |s: &SessionSample| s.cpu_temp),
         ] {
             let first = mean(samples[..edge].iter().filter_map(pick));
             let last = mean(samples[samples.len() - edge..].iter().filter_map(pick));
-            if let (Some(first), Some(last)) = (first, last) {
-                if last - first >= 10.0 {
-                    out.push(Finding::new(
-                        "sess.thermal_rise",
-                        Level::Warn,
-                        json!({"sensor": sensor, "from": r1(first), "to": r1(last)}),
-                    ));
-                }
+            if let (Some(first), Some(last)) = (first, last)
+                && last - first >= 10.0
+            {
+                out.push(Finding::new(
+                    "sess.thermal_rise",
+                    Level::Warn,
+                    json!({"sensor": sensor, "from": r1(first), "to": r1(last)}),
+                ));
             }
         }
     }
@@ -482,15 +519,27 @@ pub fn insights(samples: &[SessionSample], summary: &SessionSummary, has_fps: bo
     ] {
         if let Some(max) = value {
             if max >= danger {
-                out.push(Finding::new("sess.hot_peak", Level::Danger, json!({"sensor": sensor, "max": max})));
+                out.push(Finding::new(
+                    "sess.hot_peak",
+                    Level::Danger,
+                    json!({"sensor": sensor, "max": max}),
+                ));
             } else if max >= 85.0 {
-                out.push(Finding::new("sess.hot_peak", Level::Warn, json!({"sensor": sensor, "max": max})));
+                out.push(Finding::new(
+                    "sess.hot_peak",
+                    Level::Warn,
+                    json!({"sensor": sensor, "max": max}),
+                ));
             }
         }
     }
 
     if let Some(ram) = summary.peak_ram_pct.filter(|v| *v >= 90.0) {
-        out.push(Finding::new("sess.ram_peak", Level::Warn, json!({"pct": ram})));
+        out.push(Finding::new(
+            "sess.ram_peak",
+            Level::Warn,
+            json!({"pct": ram}),
+        ));
     }
 
     if summary.stutter_count >= 5 {
@@ -502,7 +551,11 @@ pub fn insights(samples: &[SessionSample], summary: &SessionSummary, has_fps: bo
     }
 
     if let (Some(wh), Some(watts)) = (summary.energy_wh, summary.avg_watts) {
-        out.push(Finding::new("sess.energy", Level::Safe, json!({"wh": wh, "avgW": watts})));
+        out.push(Finding::new(
+            "sess.energy",
+            Level::Safe,
+            json!({"wh": wh, "avgW": watts}),
+        ));
     }
 
     if out.iter().all(|f| f.level == Level::Safe) && has_fps {
@@ -540,7 +593,7 @@ pub fn list(dir: &Path) -> Vec<SessionHeader> {
         .filter_map(|text| serde_json::from_str::<SessionHeader>(&text).ok())
         .collect();
 
-    headers.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    headers.sort_by_key(|h| std::cmp::Reverse(h.started_at));
     headers
 }
 
@@ -583,7 +636,9 @@ mod tests {
     }
 
     fn recorder() -> SessionRecorder {
-        SessionRecorder::new(std::env::temp_dir().join(format!("arxseus-sessions-{}", std::process::id())))
+        SessionRecorder::new(
+            std::env::temp_dir().join(format!("arxseus-sessions-{}", std::process::id())),
+        )
     }
 
     #[test]
@@ -611,7 +666,11 @@ mod tests {
     fn browsers_never_trigger_auto_start() {
         let mut rec = recorder();
         for step in 0..8 {
-            rec.on_tick(&snapshot_at(step * 2000, Some(("chrome.exe", 60.0)), 20.0), &[], true);
+            rec.on_tick(
+                &snapshot_at(step * 2000, Some(("chrome.exe", 60.0)), 20.0),
+                &[],
+                true,
+            );
         }
         assert!(!rec.is_recording());
     }
@@ -620,7 +679,11 @@ mod tests {
     fn auto_start_can_be_disabled() {
         let mut rec = recorder();
         for step in 0..10 {
-            rec.on_tick(&snapshot_at(step * 2000, Some(("game.exe", 90.0)), 90.0), &[], false);
+            rec.on_tick(
+                &snapshot_at(step * 2000, Some(("game.exe", 90.0)), 90.0),
+                &[],
+                false,
+            );
         }
         assert!(!rec.is_recording());
     }
@@ -647,7 +710,10 @@ mod tests {
         let file = finished.expect("sesi berhenti sendiri");
         assert!(file.has_fps);
         assert_eq!(file.game.as_deref(), Some("game.exe"));
-        assert_eq!(file.ended_at, 32_000, "berakhir di awal masa hening, bukan 30 dtk sesudahnya");
+        assert_eq!(
+            file.ended_at, 32_000,
+            "berakhir di awal masa hening, bukan 30 dtk sesudahnya"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -696,7 +762,10 @@ mod tests {
         let samples: Vec<SessionSample> = (0..30)
             .map(|i| make(i, if i % 5 == 0 { 30.0 } else { 100.0 }))
             .collect();
-        let summary = SessionSummary { avg_fps: Some(86.0), ..Default::default() };
+        let summary = SessionSummary {
+            avg_fps: Some(86.0),
+            ..Default::default()
+        };
 
         let found = insights(&samples, &summary, true);
         assert!(found.iter().any(|f| f.key == "sess.drops_gpu_bound"));

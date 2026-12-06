@@ -151,3 +151,69 @@ menguntungkan NFR.
 - Aplikasi diuji dalam keadaan tersembunyi di tray dengan sumber suhu `auto`
   (NVML aktif, CPU temp tidak tersedia karena butuh admin). Kondisi beban
   berat (CPU 100 %, disk penuh) tidak termasuk cakupan.
+
+## 6. Seri 4 — build final Desember 2026 (PID 21184)
+
+Build rilis yang memuat tujuh tab, helper opt-in, overlay, sesi/energi, dan ikon
+baru. Aplikasi dijalankan 19:46, jendela disembunyikan ke tray, sampler 60 detik.
+Tercatat **30 sampel (menit 0–29, ±30 menit)** dalam satu proses. Aplikasi
+dihentikan setelah sampel terakhir untuk build ulang ikon, jadi sampler mencatat
+`PROSES_HILANG_PADA_MENIT=30` — penghentian yang disengaja, bukan crash. Settings
+default: helper mati, overlay mati, tanpa tes kecepatan.
+
+Sampel 30; CPU median 0,04 %, maks 0,07 %, min 0,03 %; RAM 35,2–56,5 MB;
+private 31,5–32,1 MB; handle 499–505; thread 27–31; total CPU proses 14,062 detik.
+
+| Menit | CPU | RAM (MB) | Private (MB) | Handle | Thread |
+|---:|---:|---:|---:|---:|---:|
+| 0 | — | 55.7 | 30.6 | 499 | 27 |
+| 1 | 0.05% | 55.8 | 31.6 | 499 | 27 |
+| 2 | 0.03% | 55.8 | 31.6 | 499 | 27 |
+| 3 | 0.04% | 55.9 | 31.6 | 499 | 27 |
+| 4 | 0.04% | 56.1 | 31.7 | 499 | 29 |
+| 5 | 0.05% | 56.2 | 31.7 | 505 | 31 |
+| 6 | 0.04% | 56.2 | 31.7 | 505 | 29 |
+| 7 | 0.04% | 56.2 | 31.6 | 499 | 27 |
+| 8 | 0.03% | 56.2 | 31.6 | 499 | 27 |
+| 9 | 0.03% | 56.2 | 31.7 | 499 | 30 |
+| 10 | 0.04% | 56.2 | 32.1 | 499 | 28 |
+| 11 | 0.04% | 56.2 | 32.1 | 499 | 28 |
+| 12 | 0.04% | 56.2 | 32.0 | 499 | 27 |
+| 13 | 0.04% | 56.3 | 32.0 | 499 | 27 |
+| 14 | 0.05% | 56.5 | 32.0 | 499 | 27 |
+| 15 | 0.04% | 56.5 | 32.1 | 499 | 28 |
+| 16 | 0.06% | 56.5 | 32.0 | 499 | 27 |
+| 17 | 0.04% | 56.2 | 31.5 | 499 | 27 |
+| 18 | 0.04% | 56.3 | 32.0 | 499 | 27 |
+| 19 | 0.06% | 56.4 | 32.0 | 499 | 27 |
+| 20 | 0.04% | 38.6 | 32.0 | 499 | 27 |
+| 21 | 0.05% | 38.6 | 32.0 | 499 | 27 |
+| 22 | 0.07% | 38.6 | 32.0 | 499 | 27 |
+| 23 | 0.04% | 38.6 | 32.0 | 499 | 27 |
+| 24 | 0.07% | 38.6 | 32.0 | 499 | 27 |
+| 25 | 0.05% | 35.4 | 32.0 | 499 | 27 |
+| 26 | 0.06% | 35.2 | 32.0 | 499 | 27 |
+| 27 | 0.05% | 35.4 | 32.0 | 499 | 27 |
+| 28 | 0.06% | 35.4 | 32.0 | 499 | 27 |
+| 29 | 0.06% | 35.4 | 32.0 | 499 | 27 |
+
+### Baca angka
+
+- Total CPU 14,062 detik untuk ±29 menit = 0,81 % dari satu core atau
+  **0,05 % dari seluruh mesin**. NFR < 2 % terpenuhi dengan selisih lebih dari
+  satu orde. Angka ini lebih tinggi dari seri 3 (0,02 %) karena build ini
+  menjalankan fitur baru: analisis 240 sampel, rekaman sesi, dan pembacaan
+  energi — semuanya di thread poller yang sama, bukan proses tambahan.
+- Working set 55,7 → 56,5 MB lalu turun ke 35,4 MB pada menit 25; private bytes
+  tetap 31,5–32,1 MB. Pola yang sama dengan seri 3: memory trimming Windows,
+  bukan aplikasi melepas buffer. Tidak ada tren naik.
+- Handle 499–505 dan thread 27–31 berosilasi mengikuti satu putaran polling,
+  tanpa penumpukan. Satu PID selama 30 sampel, tanpa restart.
+
+| NFR (`DESIGN.md` §4) | Ambang | Seri 4 (Des 2026) | Status |
+|---|---|---|---|
+| CPU saat idle | < 2 % | 0,04 % median (maks 0,07 %) dari seluruh mesin; 0,05 % rata-rata | lulus |
+| RAM (working set) | < 150 MB | 35,2–56,5 MB | lulus |
+| Private bytes | (tidak ada NFR) | 31,5–32,1 MB | informatif |
+| Kebocoran handle/thread | tidak naik terus | 499–505 handle, 27–31 thread, berosilasi | lulus |
+| Stabilitas proses | tetap satu instance | satu PID (21184) selama 30 sampel | lulus |

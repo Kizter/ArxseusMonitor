@@ -75,7 +75,8 @@ pub struct Settings {
     /// Perkiraan daya komponen yang tidak terukur (mobo, SSD, kipas, RAM) dalam
     /// watt. Dipakai pelacak daya dan ditandai sebagai perkiraan di UI.
     pub other_watts: f64,
-    /// Rekam sesi game otomatis saat FPS terdeteksi.
+    /// Rekam sesi game otomatis saat FPS terdeteksi. Default mati: rekaman
+    /// hanya berjalan setelah pengguna menyalakannya (D35).
     pub auto_session: bool,
 }
 
@@ -100,7 +101,7 @@ impl Default for Settings {
             tariff_per_kwh: DEFAULT_TARIFF,
             currency: "IDR".to_string(),
             other_watts: DEFAULT_OTHER_WATTS,
-            auto_session: true,
+            auto_session: false,
         }
     }
 }
@@ -176,8 +177,8 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
 
-    let mut text = serde_json::to_string_pretty(&settings.clone().sanitized())
-        .map_err(io::Error::other)?;
+    let mut text =
+        serde_json::to_string_pretty(&settings.clone().sanitized()).map_err(io::Error::other)?;
     text.push('\n');
     fs::write(path, text)
 }
@@ -303,5 +304,6 @@ mod tests {
         let settings = Settings::default();
         assert!(!settings.use_lhm_driver, "elevasi harus opt-in");
         assert!(!settings.overlay_enabled);
+        assert!(!settings.auto_session, "rekaman harus opt-in");
     }
 }

@@ -49,9 +49,17 @@ fn targets() -> Vec<Target> {
     let mut list = Vec::new();
 
     if let Some(temp) = env_path("TEMP") {
-        list.push(Target { key: "userTemp", path: temp, prefix: None });
+        list.push(Target {
+            key: "userTemp",
+            path: temp,
+            prefix: None,
+        });
     }
-    list.push(Target { key: "windowsTemp", path: windows.join("Temp"), prefix: None });
+    list.push(Target {
+        key: "windowsTemp",
+        path: windows.join("Temp"),
+        prefix: None,
+    });
     list.push(Target {
         key: "windowsUpdate",
         path: windows.join("SoftwareDistribution").join("Download"),
@@ -60,13 +68,21 @@ fn targets() -> Vec<Target> {
 
     if let Some(local) = local {
         let ms = local.join("Microsoft").join("Windows");
-        list.push(Target { key: "inetCache", path: ms.join("INetCache"), prefix: None });
+        list.push(Target {
+            key: "inetCache",
+            path: ms.join("INetCache"),
+            prefix: None,
+        });
         list.push(Target {
             key: "thumbnails",
             path: ms.join("Explorer"),
             prefix: Some("thumbcache_"),
         });
-        list.push(Target { key: "shaderD3d", path: local.join("D3DSCache"), prefix: None });
+        list.push(Target {
+            key: "shaderD3d",
+            path: local.join("D3DSCache"),
+            prefix: None,
+        });
         list.push(Target {
             key: "shaderNvidia",
             path: local.join("NVIDIA").join("DXCache"),
@@ -79,12 +95,22 @@ fn targets() -> Vec<Target> {
         });
         list.push(Target {
             key: "chrome",
-            path: local.join("Google").join("Chrome").join("User Data").join("Default").join("Cache"),
+            path: local
+                .join("Google")
+                .join("Chrome")
+                .join("User Data")
+                .join("Default")
+                .join("Cache"),
             prefix: None,
         });
         list.push(Target {
             key: "edge",
-            path: local.join("Microsoft").join("Edge").join("User Data").join("Default").join("Cache"),
+            path: local
+                .join("Microsoft")
+                .join("Edge")
+                .join("User Data")
+                .join("Default")
+                .join("Cache"),
             prefix: None,
         });
     }
@@ -93,7 +119,12 @@ fn targets() -> Vec<Target> {
 }
 
 /// Jalan iteratif (tanpa rekursi) supaya folder dalam tidak menumpuk stack.
-fn measure(root: &Path, prefix: Option<&str>, started: Instant, budget: &mut u64) -> (u64, u64, bool) {
+fn measure(
+    root: &Path,
+    prefix: Option<&str>,
+    started: Instant,
+    budget: &mut u64,
+) -> (u64, u64, bool) {
     let mut bytes = 0u64;
     let mut files = 0u64;
     let mut stack = vec![root.to_path_buf()];
@@ -157,8 +188,13 @@ pub fn report() -> CacheReport {
         });
     }
 
-    let total_bytes = folders.iter().fold(0u64, |sum, f| sum.saturating_add(f.bytes));
-    CacheReport { folders, total_bytes }
+    let total_bytes = folders
+        .iter()
+        .fold(0u64, |sum, f| sum.saturating_add(f.bytes));
+    CacheReport {
+        folders,
+        total_bytes,
+    }
 }
 
 /// Buka folder cache di Explorer. Hanya kunci yang dikenal yang diterima, jadi

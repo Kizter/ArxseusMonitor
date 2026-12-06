@@ -242,15 +242,6 @@ export type AnalysisReport = {
   historySecs: number;
 };
 
-export type Answer = {
-  intent: string;
-  level: Level;
-  headline: string;
-  headlineParams: Record<string, unknown>;
-  findings: Finding[];
-  actions: string[];
-};
-
 // ------------------------------------------------------------ spesifikasi
 
 export type Specs = {

@@ -3,7 +3,7 @@
 //! Nomor seri sengaja **tidak** diambil: spesifikasi ini ditampilkan dan bisa
 //! disalin pengguna ke forum/penjual, dan nomor seri bersifat identitas.
 
-use super::{wmi_rows, CIMV2};
+use super::{CIMV2, wmi_rows};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize)]

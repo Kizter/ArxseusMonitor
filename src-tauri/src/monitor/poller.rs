@@ -12,10 +12,10 @@
 
 use crate::analysis::{History, Sample};
 use crate::energy::EnergyTracker;
-use crate::monitor::model::{now_ms, Engine, Snapshot};
+use crate::monitor::model::{Engine, Snapshot, now_ms};
 use crate::sensors::breaker::Breaker;
 use crate::sensors::perf_worker;
-use crate::sensors::{providers_for, PartialMetrics, SensorProvider};
+use crate::sensors::{PartialMetrics, SensorProvider, providers_for};
 use crate::session::{self, SessionRecorder};
 use crate::settings::{Settings, TempPreference};
 use std::path::Path;
@@ -88,7 +88,11 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn new(settings: &Settings, simulate_missing_temp: bool) -> Self {
-        Self::with_shared(settings, simulate_missing_temp, Arc::new(SharedState::new()))
+        Self::with_shared(
+            settings,
+            simulate_missing_temp,
+            Arc::new(SharedState::new()),
+        )
     }
 
     pub fn with_shared(
@@ -129,10 +133,7 @@ impl Monitor {
     /// lewat `provider_enabled`.
     #[cfg(test)]
     fn provider_names(&self) -> Vec<&'static str> {
-        self.slots
-            .iter()
-            .map(|slot| slot.provider.name())
-            .collect()
+        self.slots.iter().map(|slot| slot.provider.name()).collect()
     }
 
     /// Satu siklus baca. Tidak pernah panic: provider yang gagal hanya
@@ -197,7 +198,11 @@ impl Monitor {
         }
 
         if let Ok(mut energy) = self.shared.energy.lock() {
-            energy.add(snapshot.at, snapshot.power.total_w, perf_worker::utc_offset_min());
+            energy.add(
+                snapshot.at,
+                snapshot.power.total_w,
+                perf_worker::utc_offset_min(),
+            );
         }
 
         if let Ok(mut recorder) = self.shared.recorder.lock() {
@@ -302,7 +307,10 @@ mod tests {
         assert!(provider_enabled("sysinfo", Off, false));
         assert!(provider_enabled("nvml", Off, false));
 
-        assert!(provider_enabled("helper", Off, false), "helper juga memberi FPS/daya");
+        assert!(
+            provider_enabled("helper", Off, false),
+            "helper juga memberi FPS/daya"
+        );
         assert!(provider_enabled("perf_wmi", Off, false));
 
         assert!(provider_enabled("thermal_counter", Auto, false));
@@ -325,7 +333,13 @@ mod tests {
     fn simulation_removes_every_temperature_source() {
         use TempPreference::Auto;
 
-        for name in ["lhm_wmi", "thermal_wmi", "thermal_counter", "nvml", "helper"] {
+        for name in [
+            "lhm_wmi",
+            "thermal_wmi",
+            "thermal_counter",
+            "nvml",
+            "helper",
+        ] {
             assert!(
                 !provider_enabled(name, Auto, true),
                 "{name} harus dilewati saat simulasi"

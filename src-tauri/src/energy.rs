@@ -98,7 +98,11 @@ pub fn local_day(at_ms: u64, utc_offset_min: i32) -> i64 {
 }
 
 fn days_in_month(year: i64, month: u32) -> u32 {
-    let (next_year, next_month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     (days_from_civil(next_year, next_month, 1) - days_from_civil(year, month, 1)) as u32
 }
 
@@ -143,7 +147,10 @@ impl EnergyTracker {
             if gap > 0 && gap <= MAX_GAP_MS && watts.is_finite() && watts >= 0.0 {
                 let seconds = gap as f64 / 1000.0;
                 let kwh = watts * seconds / 3_600_000.0;
-                *self.days.entry(local_day(at_ms, utc_offset_min)).or_insert(0.0) += kwh;
+                *self
+                    .days
+                    .entry(local_day(at_ms, utc_offset_min))
+                    .or_insert(0.0) += kwh;
                 self.session_kwh += kwh;
                 self.session_seconds += seconds;
                 self.dirty = true;
@@ -163,8 +170,10 @@ impl EnergyTracker {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string(&EnergyFile { days: self.days.clone() })
-            .map_err(io::Error::other)?;
+        let text = serde_json::to_string(&EnergyFile {
+            days: self.days.clone(),
+        })
+        .map_err(io::Error::other)?;
         fs::write(&self.path, text)?;
 
         self.dirty = false;
@@ -181,9 +190,8 @@ impl EnergyTracker {
         currency: &str,
     ) -> EnergyReport {
         let today = local_day(now_ms, utc_offset_min);
-        let sum = |from: i64, to: i64| -> f64 {
-            self.days.range(from..=to).map(|(_, kwh)| *kwh).sum()
-        };
+        let sum =
+            |from: i64, to: i64| -> f64 { self.days.range(from..=to).map(|(_, kwh)| *kwh).sum() };
 
         let (year, month, day_of_month) = civil_from_days(today);
         let month_start = today - i64::from(day_of_month) + 1;
@@ -197,9 +205,8 @@ impl EnergyTracker {
             .range(month_start..=today)
             .filter(|(_, kwh)| **kwh > 0.0)
             .count();
-        let projected = (days_with_data > 0).then(|| {
-            month_kwh / days_with_data as f64 * f64::from(days_in_month(year, month))
-        });
+        let projected = (days_with_data > 0)
+            .then(|| month_kwh / days_with_data as f64 * f64::from(days_in_month(year, month)));
 
         let daily = (0..14)
             .rev()
@@ -238,7 +245,12 @@ mod tests {
     use super::*;
 
     fn tracker() -> EnergyTracker {
-        let path = std::env::temp_dir().join(format!("arxseus-energy-test-{}.json", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "arxseus-energy-test-{}-{id}.json",
+            std::process::id()
+        ));
         let _ = fs::remove_file(&path);
         EnergyTracker::new(path)
     }
@@ -269,7 +281,11 @@ mod tests {
             energy.add(start + step * 10_000, Some(100.0), 0);
         }
         let report = energy.report(start + 3_600_000, 0, Some(100.0), 1000.0, "IDR");
-        assert!((report.today_kwh - 0.1).abs() < 0.002, "today = {}", report.today_kwh);
+        assert!(
+            (report.today_kwh - 0.1).abs() < 0.002,
+            "today = {}",
+            report.today_kwh
+        );
         assert_eq!(report.today_cost, 100.0, "0,1 kWh × 1000");
     }
 
@@ -295,13 +311,20 @@ mod tests {
     fn persists_and_reloads() {
         let mut energy = tracker();
         let start = days_from_civil(2026, 12, 2) as u64 * 86_400_000;
-        energy.add(start, Some(100.0), 0);
-        energy.add(start + 5000, Some(100.0), 0);
-        energy.flush(start + 5000, 0).expect("tulis");
+        // 4 sampel × 10 s pada 1000 W = 0,008 kWh; cukup besar untuk lolos
+        // pembulatan tiga desimal di laporan.
+        for step in 0..4u64 {
+            energy.add(start + step * 10_000, Some(1000.0), 0);
+        }
+        energy.flush(start + 30_000, 0).expect("tulis");
 
         let reloaded = EnergyTracker::new(energy.path.clone());
-        let report = reloaded.report(start + 5000, 0, None, 1000.0, "IDR");
-        assert!(report.today_kwh > 0.0);
+        let report = reloaded.report(start + 30_000, 0, None, 1000.0, "IDR");
+        assert!(
+            (report.today_kwh - 0.008).abs() < 0.001,
+            "today = {}",
+            report.today_kwh
+        );
         let _ = fs::remove_file(&energy.path);
     }
 }

@@ -6,8 +6,8 @@
 //! (mis. kipas pada GPU laptop): field-nya `None`, bukan nol.
 
 use crate::sensors::{PartialMetrics, SensorError, SensorProvider, SensorResult};
-use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 use nvml_wrapper::Nvml;
+use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
 
 pub struct NvmlProvider {
     nvml: Option<Nvml>,
@@ -54,7 +54,10 @@ impl SensorProvider for NvmlProvider {
         let memory = device.memory_info().ok();
         // NVML melaporkan daya dalam miliwatt.
         let power_w = device.power_usage().ok().map(|mw| mw as f32 / 1000.0);
-        let clock_mhz = device.clock_info(Clock::Graphics).ok().map(|mhz| mhz as f32);
+        let clock_mhz = device
+            .clock_info(Clock::Graphics)
+            .ok()
+            .map(|mhz| mhz as f32);
         let fan_pct = device.fan_speed(0).ok().map(|pct| pct as f32);
 
         Ok(PartialMetrics {

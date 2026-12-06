@@ -82,23 +82,23 @@ const id: Dictionary = {
   metric: {
     cpu: {
       label: "Beban CPU",
-      why: "CPU adalah otak komputer. Beban tinggi sebentar saat membuka aplikasi itu normal; yang menjadi masalah adalah bila tinggi terus-menerus.",
+      why: "Otak komputer. Lonjakan sesaat normal; masalahnya kalau tinggi terus.",
     },
     ram: {
       label: "Memori (RAM)",
-      why: "RAM adalah meja kerja komputer. Makin banyak aplikasi terbuka, makin penuh mejanya, lalu komputer memindahkan data ke disk yang jauh lebih lambat.",
+      why: "Ruang kerja aplikasi yang sedang aktif. Saat penuh, komputer jadi lambat karena beralih ke disk.",
     },
     disk: {
       label: "Ruang penyimpanan",
-      why: "Windows dan aplikasi butuh ruang kosong untuk bekerja. Bila terlalu penuh, penyimpanan melambat dan pembaruan Windows bisa gagal.",
+      why: "Windows butuh ruang kosong untuk bekerja. Saat terlalu penuh, penyimpanan melambat.",
     },
     cpuTemp: {
       label: "Suhu CPU",
-      why: "Komponen yang terlalu panas menurunkan kecepatannya sendiri (throttling) agar tidak rusak. Itu sebabnya komputer terasa lambat saat panas.",
+      why: "Kalau terlalu panas, CPU menurunkan kecepatan sendiri agar aman.",
     },
     gpuTemp: {
       label: "Suhu kartu grafis",
-      why: "Kartu grafis memanas saat mengolah gambar, terutama saat bermain game. Panas berlebih dalam waktu lama memperpendek umur komponen.",
+      why: "GPU memanas saat game atau grafis berat. Panas berlebih menurunkan performa.",
     },
   },
   reason: {
@@ -170,7 +170,7 @@ const id: Dictionary = {
     "temp.cpu.unavailable": {
       title: "Suhu CPU tidak terdeteksi di perangkat ini.",
       advice:
-        "Windows tidak membuka suhu core tanpa driver. Aktifkan driver LibreHardwareMonitor di Pengaturan untuk membacanya; ini bukan tanda kerusakan.",
+        "Windows tidak memberi suhu core tanpa driver. Aktifkan driver LibreHardwareMonitor di Pengaturan.",
     },
     "temp.gpu.ok": {
       title: "Suhu kartu grafis normal.",
@@ -210,7 +210,7 @@ const id: Dictionary = {
     temperatureLhm: "LibreHardwareMonitor",
     temperatureOff: "Nonaktif",
     temperatureNote:
-      "Tanpa driver, Windows hanya memberi perkiraan suhu (zona termal). Pilihan ini mengubah cara membacanya; suhu core yang akurat butuh driver LibreHardwareMonitor di bawah.",
+      "Tanpa driver, Windows hanya memberi perkiraan suhu. Suhu core akurat butuh driver LibreHardwareMonitor.",
     startMinimized: "Mulai tanpa jendela",
     startMinimizedHint:
       "Aplikasi langsung berjalan di system tray saat dibuka.",
@@ -229,11 +229,11 @@ const id: Dictionary = {
   },
   intro: {
     title: "Selamat datang",
-    body: "Aplikasi ini membaca kondisi komputer dan menerjemahkannya menjadi tiga status sederhana, supaya tidak perlu memahami angka teknis.",
+    body: "Kondisi PC diterjemahkan jadi tiga status sederhana.",
     points: [
-      "Hijau berarti aman, kuning waspada, merah perlu ditangani.",
-      "Status hanya berubah bila kondisi bertahan beberapa detik, jadi tidak berkedip.",
-      "Jendela ini bisa ditutup; aplikasi tetap berjalan di system tray.",
+      "Hijau aman, kuning waspada, merah perlu ditangani.",
+      "Status berubah setelah kondisi bertahan beberapa detik.",
+      "Tutup jendela, aplikasi tetap berjalan di tray.",
     ],
     dismiss: "Mengerti",
     openSettings: "Buka pengaturan",
@@ -268,23 +268,23 @@ const en: Dictionary = {
   metric: {
     cpu: {
       label: "CPU load",
-      why: "The CPU is the computer's brain. A short spike when opening an app is normal; staying high all the time is the problem.",
+      why: "The computer's brain. Brief spikes are normal; sustained high load is the problem.",
     },
     ram: {
       label: "Memory (RAM)",
-      why: "RAM is the computer's workbench. The more apps you open, the fuller it gets, and the computer starts moving data to a much slower disk.",
+      why: "Workspace for active apps. When it's full, the PC slows down by using disk instead.",
     },
     disk: {
       label: "Storage space",
-      why: "Windows and apps need free space to work. When it runs low, storage slows down and Windows updates can fail.",
+      why: "Windows needs free space to work. Low space slows storage and updates.",
     },
     cpuTemp: {
       label: "CPU temperature",
-      why: "An overheated component slows itself down (throttling) to avoid damage. That is why the computer feels sluggish when hot.",
+      why: "When it gets too hot, the CPU slows itself down to stay safe.",
     },
     gpuTemp: {
       label: "Graphics card temperature",
-      why: "The graphics card heats up while rendering images, especially in games. Sustained heat shortens component life.",
+      why: "The GPU heats up during games or heavy graphics. Sustained heat hurts performance.",
     },
   },
   reason: {
@@ -339,7 +339,7 @@ const en: Dictionary = {
     "temp.cpu.unavailable": {
       title: "CPU temperature is not available on this device.",
       advice:
-        "Windows does not expose core temperature without a driver. Turn on the LibreHardwareMonitor driver in Settings to read it; this is not a fault.",
+        "Windows does not expose core temperature without a driver. Turn on the LibreHardwareMonitor driver in Settings.",
     },
     "temp.gpu.ok": { title: "GPU temperature is normal.", advice: "Nothing to do." },
     "temp.gpu.warm": {
@@ -374,7 +374,7 @@ const en: Dictionary = {
     temperatureLhm: "LibreHardwareMonitor",
     temperatureOff: "Off",
     temperatureNote:
-      "Without a driver, Windows only gives an estimate (thermal zone). These options change how it is read; accurate core temperature needs the LibreHardwareMonitor driver below.",
+      "Without a driver, Windows only gives an estimate. Accurate core temperature needs the LibreHardwareMonitor driver.",
     startMinimized: "Start without a window",
     startMinimizedHint: "The app goes straight to the system tray when launched.",
     saveError: "Settings could not be saved. Please try again.",
@@ -392,11 +392,11 @@ const en: Dictionary = {
   },
   intro: {
     title: "Welcome",
-    body: "This app reads your computer's condition and translates it into three plain statuses, so you never have to read raw numbers.",
+    body: "Your PC's condition, translated into three clear statuses.",
     points: [
-      "Green is safe, yellow needs watching, red needs attention.",
-      "A status only changes after it holds for several seconds, so it does not flicker.",
-      "You can close this window; the app keeps running in the system tray.",
+      "Green is safe, yellow needs watching, red needs action.",
+      "Statuses change only after a condition holds for a few seconds.",
+      "Close the window and the app keeps running in the tray.",
     ],
     dismiss: "Got it",
     openSettings: "Open settings",

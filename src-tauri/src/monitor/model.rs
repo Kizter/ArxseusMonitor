@@ -6,7 +6,7 @@
 //!
 //! Nama field di JSON memakai camelCase agar cocok dengan TypeScript.
 
-use crate::health::{classify, Direction, Latch, Level, Thresholds};
+use crate::health::{Direction, Latch, Level, Thresholds, classify};
 use crate::sensors::{PartialMetrics, ProcessInfo, TempSource};
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -250,10 +250,7 @@ fn round1(value: f64) -> f64 {
 }
 
 fn some1(value: Option<f32>) -> Option<f64> {
-    value
-        .map(f64::from)
-        .filter(|v| v.is_finite())
-        .map(round1)
+    value.map(f64::from).filter(|v| v.is_finite()).map(round1)
 }
 
 /// Hitung daya total. Murni (tanpa I/O) supaya bisa diuji.
@@ -322,7 +319,7 @@ pub fn select_processes(processes: &[ProcessInfo], cores: usize) -> Vec<ProcessV
         .collect();
 
     let mut by_ram = views.clone();
-    by_ram.sort_by(|a, b| b.ram_bytes.cmp(&a.ram_bytes));
+    by_ram.sort_by_key(|p| std::cmp::Reverse(p.ram_bytes));
 
     let mut chosen: Vec<ProcessView> = by_ram.iter().take(8).cloned().collect();
 
@@ -334,7 +331,7 @@ pub fn select_processes(processes: &[ProcessInfo], cores: usize) -> Vec<ProcessV
         }
     }
 
-    chosen.sort_by(|a, b| b.ram_bytes.cmp(&a.ram_bytes));
+    chosen.sort_by_key(|p| std::cmp::Reverse(p.ram_bytes));
     chosen.truncate(12);
     chosen
 }
@@ -393,9 +390,7 @@ impl Engine {
 
         let cpu_pct = partial.cpu_usage_pct.map(f64::from);
         let ram_pct = match (partial.ram_used_bytes, partial.ram_total_bytes) {
-            (Some(used), Some(total)) if total > 0 => {
-                Some(used as f64 / total as f64 * 100.0)
-            }
+            (Some(used), Some(total)) if total > 0 => Some(used as f64 / total as f64 * 100.0),
             _ => None,
         };
         let disk_pct = worst_disk_free_pct(partial);
@@ -695,10 +690,7 @@ mod tests {
         engine.reset();
 
         // Sampel pertama sesudah reset langsung diterima, tidak menunggu 3x.
-        assert_eq!(
-            engine.update(&hot, 2).metrics.cpu.level,
-            Level::Danger
-        );
+        assert_eq!(engine.update(&hot, 2).metrics.cpu.level, Level::Danger);
     }
 
     #[test]
@@ -778,7 +770,10 @@ mod tests {
 
         let chosen = select_processes(&processes, 8);
         assert_eq!(chosen.len(), 9, "8 menurut RAM + 1 menurut CPU");
-        let busy = chosen.iter().find(|p| p.name == "busy").expect("proses sibuk ikut");
+        let busy = chosen
+            .iter()
+            .find(|p| p.name == "busy")
+            .expect("proses sibuk ikut");
         assert_eq!(busy.cpu_pct, 50.0, "400% per-core / 8 thread");
         assert_eq!(chosen[0].name, "app0", "urut RAM menurun");
     }

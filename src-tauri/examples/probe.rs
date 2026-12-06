@@ -8,7 +8,7 @@
 //! yang dipakai untuk memutuskan interval polling.
 
 use arxseus_monitor_lib::sensors::{
-    collect_once, default_providers, PartialMetrics, Probe, TempSource,
+    PartialMetrics, Probe, TempSource, collect_once, default_providers,
 };
 
 fn main() {
@@ -55,7 +55,11 @@ fn print_reports(title: &str, probe: &Probe) {
     for report in &probe.reports {
         let ms = report.elapsed.as_secs_f64() * 1000.0;
         total_ms += ms;
-        let state = if report.result.is_ok() { "ok  " } else { "fail" };
+        let state = if report.result.is_ok() {
+            "ok  "
+        } else {
+            "fail"
+        };
         println!("[{state}] {:<12} {ms:>7.1} ms", report.name);
 
         if let Err(error) = &report.result {
@@ -68,10 +72,16 @@ fn print_reports(title: &str, probe: &Probe) {
 
 fn print_metrics(metrics: &PartialMetrics) {
     line("cpu_brand", metrics.cpu_brand.as_deref());
-    line("cpu_cores", metrics.cpu_cores.map(|v| v.to_string()).as_deref());
+    line(
+        "cpu_cores",
+        metrics.cpu_cores.map(|v| v.to_string()).as_deref(),
+    );
     line(
         "cpu_usage",
-        metrics.cpu_usage_pct.map(|v| format!("{v:.1} %")).as_deref(),
+        metrics
+            .cpu_usage_pct
+            .map(|v| format!("{v:.1} %"))
+            .as_deref(),
     );
     line(
         "ram",

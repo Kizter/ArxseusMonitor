@@ -2,7 +2,6 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalysisPanel } from "./components/AnalysisPanel";
-import { AskPanel } from "./components/AskPanel";
 import { GamePanel } from "./components/GamePanel";
 import { IntroCard } from "./components/IntroCard";
 import { BackIcon, GearIcon } from "./components/Icons";
@@ -344,48 +343,50 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-line px-3 py-2.5">
-        {view === "detail" ? (
-          <>
-            <div className="min-w-0">
+      <header className="border-b border-line">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4 px-4 py-3">
+          {view === "detail" ? (
+            <>
+              <div className="min-w-0">
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="text-base leading-tight font-semibold"
+                >
+                  {dict.appName}
+                </h1>
+                <p className="mt-0.5 text-sm text-muted">{dict.tagline}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setView("settings")}
+                aria-label={dict.settings.title}
+                title={dict.settings.title}
+                className="shrink-0 rounded-md border border-line bg-overlay p-2 text-muted transition-colors duration-[80ms] hover:bg-line hover:text-ink"
+              >
+                <GearIcon className="h-4 w-4" />
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setView("detail")}
+                className="flex items-center gap-1 rounded-md border border-line bg-overlay px-2 py-1 text-sm text-ink transition-colors duration-[80ms] hover:bg-line"
+              >
+                <BackIcon className="h-4 w-4" />
+                {dict.settings.back}
+              </button>
               <h1
                 ref={headingRef}
                 tabIndex={-1}
-                className="text-base leading-tight font-semibold"
+                className="text-base font-semibold"
               >
-                {dict.appName}
+                {dict.settings.title}
               </h1>
-              <p className="mt-0.5 text-sm text-muted">{dict.tagline}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setView("settings")}
-              aria-label={dict.settings.title}
-              title={dict.settings.title}
-              className="shrink-0 rounded-md border border-line bg-overlay p-2 text-muted transition-colors duration-[80ms] hover:bg-line hover:text-ink"
-            >
-              <GearIcon className="h-4 w-4" />
-            </button>
-          </>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setView("detail")}
-              className="flex items-center gap-1 rounded-md border border-line bg-overlay px-2 py-1 text-sm text-ink transition-colors duration-[80ms] hover:bg-line"
-            >
-              <BackIcon className="h-4 w-4" />
-              {dict.settings.back}
-            </button>
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-base font-semibold"
-            >
-              {dict.settings.title}
-            </h1>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
       {view === "detail" ? (
@@ -401,20 +402,22 @@ export default function App() {
 
       <main ref={scrollerRef} className="flex-1 overflow-y-auto">
         {view === "settings" ? (
-          <SettingsPanel
-            dict={dict}
-            settings={settings}
-            saveError={saveError}
-            helper={helper}
-            onChange={(patch) => void updateSettings(patch)}
-            onStartHelper={() => void startHelperNow()}
-          />
+          <div className="mx-auto w-full max-w-2xl px-1 pb-4">
+            <SettingsPanel
+              dict={dict}
+              settings={settings}
+              saveError={saveError}
+              helper={helper}
+              onChange={(patch) => void updateSettings(patch)}
+              onStartHelper={() => void startHelperNow()}
+            />
+          </div>
         ) : (
           <div
             id="tab-panel"
             role="tabpanel"
             aria-labelledby={`tab-${tab}`}
-            className="flex flex-col gap-3 px-3 py-3"
+            className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-4 py-4"
           >
             {tab === "summary" ? (
               <>
@@ -520,9 +523,6 @@ export default function App() {
             {tab === "analysis" ? (
               <AnalysisPanel language={settings.language} snapshot={snapshot} />
             ) : null}
-            {tab === "ask" ? (
-              <AskPanel language={settings.language} snapshot={snapshot} />
-            ) : null}
             {tab === "power" ? (
               <PowerPanel
                 language={settings.language}
@@ -547,20 +547,22 @@ export default function App() {
       </main>
 
       {view === "detail" ? (
-        <footer className="border-t border-line px-3 py-1.5 text-sm leading-snug text-muted">
-          <p className="text-sm">
-            {snapshot
-              ? dict.footer.updated(
-                  Math.max(0, Math.round((Date.now() - snapshot.at) / 1000)),
-                )
-              : dict.banner.unknown}
-          </p>
-          <p>
-            {dict.footer.tempSource}:{" "}
-            <span className="font-mono">
-              {sourceLabel(snapshot?.cpuTempSource ?? null, dict)}
-            </span>
-          </p>
+        <footer className="border-t border-line">
+          <div className="mx-auto w-full max-w-4xl px-4 py-2 text-sm leading-snug text-muted">
+            <p className="text-sm">
+              {snapshot
+                ? dict.footer.updated(
+                    Math.max(0, Math.round((Date.now() - snapshot.at) / 1000)),
+                  )
+                : dict.banner.unknown}
+            </p>
+            <p>
+              {dict.footer.tempSource}:{" "}
+              <span className="font-mono">
+                {sourceLabel(snapshot?.cpuTempSource ?? null, dict)}
+              </span>
+            </p>
+          </div>
         </footer>
       ) : null}
     </div>

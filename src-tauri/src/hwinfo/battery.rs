@@ -5,7 +5,7 @@
 //! `FullChargedCapacity / DesignedCapacity`. Bila laptop tidak mengekspos
 //! kapasitas, hasilnya `unknown` (bukan 100%).
 
-use super::{wmi_rows, CIMV2};
+use super::{CIMV2, wmi_rows};
 use crate::health::Level;
 use crate::monitor::model::now_ms;
 use serde::{Deserialize, Serialize};
@@ -26,13 +26,6 @@ pub struct BatteryHealth {
     pub cycle_count: Option<u32>,
     pub level: Level,
     pub reason_key: &'static str,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct PresenceRow {
-    #[serde(rename = "DeviceID")]
-    device_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,7 +70,7 @@ pub fn judge(health_pct: Option<f64>) -> (Level, &'static str) {
 
 /// Baca kesehatan baterai. Blocking; panggil dari `spawn_blocking`.
 pub fn read() -> BatteryHealth {
-    let present = wmi_rows::<PresenceRow>(CIMV2, "SELECT DeviceID FROM Win32_Battery")
+    let present = wmi_rows::<serde_json::Value>(CIMV2, "SELECT DeviceID FROM Win32_Battery")
         .map(|rows| !rows.is_empty())
         .unwrap_or(false);
 
@@ -149,7 +142,11 @@ mod tests {
     fn rejects_missing_or_absurd_capacities() {
         assert_eq!(health_percent(None, Some(1)), None);
         assert_eq!(health_percent(Some(0), Some(1)), None);
-        assert_eq!(health_percent(Some(1000), Some(5000)), None, "500% = data salah");
+        assert_eq!(
+            health_percent(Some(1000), Some(5000)),
+            None,
+            "500% = data salah"
+        );
     }
 
     #[test]

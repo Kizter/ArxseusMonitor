@@ -13,8 +13,8 @@ pub fn run() {
     // `--simulate-missing-temp` dipakai saat demo sidang untuk menunjukkan
     // perilaku "sensor tidak tersedia" (DESIGN.md §10 butir 5). `args_os`
     // dipakai supaya argumen non-Unicode tidak membuat aplikasi panic saat start.
-    let simulate_missing_temp = std::env::args_os()
-        .any(|arg| arg == std::ffi::OsStr::new("--simulate-missing-temp"));
+    let simulate_missing_temp =
+        std::env::args_os().any(|arg| arg == std::ffi::OsStr::new("--simulate-missing-temp"));
 
     tauri::Builder::default()
         // Harus plugin pertama: instance kedua langsung menyerahkan argumen ke
@@ -41,7 +41,6 @@ pub fn run() {
             runtime::run_speed_test,
             runtime::get_energy,
             runtime::get_analysis,
-            runtime::ask_pc,
             runtime::list_sessions,
             runtime::get_session,
             runtime::delete_session,

@@ -178,14 +178,22 @@ impl SensorProvider for HelperProvider {
         }
 
         let mb = 1024.0_f64 * 1024.0;
-        let cpu_temp = if self.report_temps { file.cpu.temp_c } else { None };
+        let cpu_temp = if self.report_temps {
+            file.cpu.temp_c
+        } else {
+            None
+        };
 
-        let fps = file.fps.as_ref().filter(|fps| fps.fps > 0.5).map(|fps| FpsLive {
-            process: fps.process.clone(),
-            fps: fps.fps,
-            frame_ms_avg: fps.frame_ms_avg,
-            frame_ms_p99: fps.frame_ms_p99,
-        });
+        let fps = file
+            .fps
+            .as_ref()
+            .filter(|fps| fps.fps > 0.5)
+            .map(|fps| FpsLive {
+                process: fps.process.clone(),
+                fps: fps.fps,
+                frame_ms_avg: fps.frame_ms_avg,
+                frame_ms_p99: fps.frame_ms_p99,
+            });
 
         // Hanya detik yang belum pernah dilihat, supaya perekam sesi tidak
         // menghitung ganda saat interval polling lebih lambat dari helper.
@@ -266,13 +274,13 @@ pub fn status(exe: Option<&Path>) -> HelperStatus {
         ..Default::default()
     };
 
-    if let Ok(file) = read_file(&default_out_path()) {
-        if is_fresh(&file, now_ms()) {
-            status.running = true;
-            status.driver_ok = file.driver_ok;
-            status.fps_enabled = file.fps_enabled;
-            status.fps_error = file.fps_error;
-        }
+    if let Ok(file) = read_file(&default_out_path())
+        && is_fresh(&file, now_ms())
+    {
+        status.running = true;
+        status.driver_ok = file.driver_ok;
+        status.fps_enabled = file.fps_enabled;
+        status.fps_error = file.fps_error;
     }
 
     status
@@ -318,9 +326,7 @@ pub fn launch(exe: &Path, out: &Path) -> Result<(), String> {
 
     let result = match direct.spawn() {
         Ok(_) => Ok(()),
-        Err(error) if error.raw_os_error() == Some(740) => {
-            launch_elevated(exe, out, parent_pid)
-        }
+        Err(error) if error.raw_os_error() == Some(740) => launch_elevated(exe, out, parent_pid),
         Err(error) => Err(format!("helper tidak bisa dijalankan: {error}")),
     };
 
@@ -398,7 +404,10 @@ mod tests {
         };
         assert!(is_fresh(&file, 10_000 + STALE_AFTER_MS));
         assert!(!is_fresh(&file, 10_000 + STALE_AFTER_MS + 1));
-        assert!(!is_fresh(&HelperFile::default(), 5), "updatedAt 0 = belum ada data");
+        assert!(
+            !is_fresh(&HelperFile::default(), 5),
+            "updatedAt 0 = belum ada data"
+        );
     }
 
     #[test]
@@ -413,6 +422,10 @@ mod tests {
     #[test]
     fn stop_file_sits_next_to_output() {
         let out = PathBuf::from("C:\\x\\helper.json");
-        assert!(stop_file_path(&out).to_string_lossy().ends_with("helper.json.stop"));
+        assert!(
+            stop_file_path(&out)
+                .to_string_lossy()
+                .ends_with("helper.json.stop")
+        );
     }
 }

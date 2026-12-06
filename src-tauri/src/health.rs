@@ -214,10 +214,22 @@ mod tests {
         let danger_free = 8.0;
         let dir = Direction::LowerIsWorse;
 
-        assert_eq!(classify(Some(40.0), warn_free, danger_free, dir), Level::Safe);
-        assert_eq!(classify(Some(15.0), warn_free, danger_free, dir), Level::Warn);
-        assert_eq!(classify(Some(8.0), warn_free, danger_free, dir), Level::Warn);
-        assert_eq!(classify(Some(7.9), warn_free, danger_free, dir), Level::Danger);
+        assert_eq!(
+            classify(Some(40.0), warn_free, danger_free, dir),
+            Level::Safe
+        );
+        assert_eq!(
+            classify(Some(15.0), warn_free, danger_free, dir),
+            Level::Warn
+        );
+        assert_eq!(
+            classify(Some(8.0), warn_free, danger_free, dir),
+            Level::Warn
+        );
+        assert_eq!(
+            classify(Some(7.9), warn_free, danger_free, dir),
+            Level::Danger
+        );
     }
 
     #[test]
@@ -226,10 +238,7 @@ mod tests {
             overall([Level::Safe, Level::Warn, Level::Unknown]),
             Level::Warn
         );
-        assert_eq!(
-            overall([Level::Warn, Level::Danger]),
-            Level::Danger
-        );
+        assert_eq!(overall([Level::Warn, Level::Danger]), Level::Danger);
         assert_eq!(overall([Level::Unknown, Level::Unknown]), Level::Unknown);
     }
 

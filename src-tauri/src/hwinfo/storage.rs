@@ -9,8 +9,8 @@
 //! Bagian yang tidak terbaca ditandai `None`, bukan nol, dan dicatat di `notes`
 //! supaya UI bisa menjelaskan kenapa angkanya kosong.
 
-use super::{wmi_rows, CIMV2};
-use crate::health::{classify, Direction, Level};
+use super::{CIMV2, wmi_rows};
+use crate::health::{Direction, Level, classify};
 use crate::monitor::model::now_ms;
 use crate::sensors::helper::{self, HelperFile};
 use serde::{Deserialize, Serialize};
@@ -180,10 +180,10 @@ pub fn judge(
     if windows_health == "unhealthy" {
         return (Level::Danger, "storage.unhealthy");
     }
-    if let Some(life) = life_left_pct {
-        if life < 10.0 {
-            return (Level::Danger, "storage.life_critical");
-        }
+    if let Some(life) = life_left_pct
+        && life < 10.0
+    {
+        return (Level::Danger, "storage.life_critical");
     }
 
     let (warn, danger) = temp_limits(media);
@@ -200,10 +200,10 @@ pub fn judge(
     if windows_health == "warning" {
         return (Level::Warn, "storage.warning");
     }
-    if let Some(life) = life_left_pct {
-        if life < 30.0 {
-            return (Level::Warn, "storage.life_low");
-        }
+    if let Some(life) = life_left_pct
+        && life < 30.0
+    {
+        return (Level::Warn, "storage.life_low");
     }
     if temp_level == Level::Warn {
         return (Level::Warn, "storage.hot");
@@ -232,7 +232,10 @@ fn find_helper_sensors<'a>(
     file: Option<&'a HelperFile>,
     name: &str,
 ) -> Option<&'a helper::HelperStorage> {
-    file?.storage.iter().find(|item| same_model(&item.name, name))
+    file?
+        .storage
+        .iter()
+        .find(|item| same_model(&item.name, name))
 }
 
 /// Pindai semua penyimpanan. Blocking; panggil dari `spawn_blocking`.
@@ -240,7 +243,8 @@ pub fn scan() -> StorageScan {
     let mut notes: Vec<&'static str> = Vec::new();
 
     let physical = wmi_rows::<PhysicalDiskRow>(STORAGE_NS, "SELECT * FROM MSFT_PhysicalDisk").ok();
-    let drives_win32 = wmi_rows::<DiskDriveRow>(CIMV2, "SELECT * FROM Win32_DiskDrive").unwrap_or_default();
+    let drives_win32 =
+        wmi_rows::<DiskDriveRow>(CIMV2, "SELECT * FROM Win32_DiskDrive").unwrap_or_default();
     let reliability =
         wmi_rows::<ReliabilityRow>(STORAGE_NS, "SELECT * FROM MSFT_StorageReliabilityCounter").ok();
 
@@ -337,7 +341,8 @@ pub fn scan() -> StorageScan {
                 };
                 let sensors = find_helper_sensors(helper_file.as_ref(), &name);
                 let temp_c = sensors.and_then(|s| s.temp_c);
-                let (level, reason_key) = judge("unknown", "unknown", predicts_failure, temp_c, None);
+                let (level, reason_key) =
+                    judge("unknown", "unknown", predicts_failure, temp_c, None);
 
                 drives.push(DriveHealth {
                     name,
@@ -398,7 +403,10 @@ mod tests {
 
     #[test]
     fn low_life_warns_then_turns_critical() {
-        assert_eq!(judge("ssd", "healthy", false, None, Some(25.0)).1, "storage.life_low");
+        assert_eq!(
+            judge("ssd", "healthy", false, None, Some(25.0)).1,
+            "storage.life_low"
+        );
         assert_eq!(
             judge("ssd", "healthy", false, None, Some(5.0)).1,
             "storage.life_critical"
@@ -408,8 +416,14 @@ mod tests {
     #[test]
     fn hdd_runs_hotter_limits_than_ssd_do_not() {
         // 55 °C: waspada untuk HDD, wajar untuk SSD.
-        assert_eq!(judge("hdd", "healthy", false, Some(55.0), None).0, Level::Warn);
-        assert_eq!(judge("ssd", "healthy", false, Some(55.0), None).0, Level::Safe);
+        assert_eq!(
+            judge("hdd", "healthy", false, Some(55.0), None).0,
+            Level::Warn
+        );
+        assert_eq!(
+            judge("ssd", "healthy", false, Some(55.0), None).0,
+            Level::Safe
+        );
     }
 
     #[test]
@@ -431,7 +445,10 @@ mod tests {
     #[test]
     fn model_names_match_loosely() {
         assert!(same_model("Samsung SSD 980 1TB", "samsung ssd 980 1tb "));
-        assert!(same_model("WDC WD10EZEX", "WDC WD10EZEX-08WN4A0 ATA Device"));
+        assert!(same_model(
+            "WDC WD10EZEX",
+            "WDC WD10EZEX-08WN4A0 ATA Device"
+        ));
         assert!(!same_model("", "x"));
     }
 }

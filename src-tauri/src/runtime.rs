@@ -4,16 +4,16 @@
 //! mengirim `level` dan `reasonKey`; label menu dan tooltip dikirim balik oleh
 //! React lewat `configure_tray` / `set_tray_tooltip` saat bahasa berubah.
 
-use crate::analysis::{self, Answer, Bottleneck, PerfAnalysis};
+use crate::analysis::{self, Bottleneck, PerfAnalysis};
 use crate::energy::EnergyReport;
 use crate::health::Level;
+use crate::hwinfo;
 use crate::hwinfo::battery::BatteryHealth;
 use crate::hwinfo::cache::CacheReport;
 use crate::hwinfo::netspeed::SpeedResult;
 use crate::hwinfo::specs::Specs;
 use crate::hwinfo::storage::StorageScan;
-use crate::hwinfo;
-use crate::monitor::model::{now_ms, Snapshot};
+use crate::monitor::model::{Snapshot, now_ms};
 use crate::monitor::poller::{self, MonitorHandle, SharedState};
 use crate::sensors::helper::{self, HelperStatus};
 use crate::sensors::perf_worker;
@@ -89,11 +89,14 @@ pub struct TrayLabels {
 
 // ---------------------------------------------------------------- tray icon
 
-/// Ikon tray digambar saat runtime: lingkaran penuh berwarna status. Ukuran 32
-/// piksel, di-downscale Windows sendiri.
+/// Ikon tray: ubin membulat berwarna status dengan lambang produk putih di
+/// tengahnya. Warna tetap sinyal level (aman/waspada/bahaya/tidak diketahui),
+/// bentuk ubin menyimpan identitas merek. Dua topeng alpha 32x32 disimpan mentah
+/// agar tidak perlu decoder PNG saat runtime.
 pub fn tray_icon(level: Level) -> Image<'static> {
     const SIZE: u32 = 32;
-    const RADIUS: f32 = 14.0;
+    const TILE: &[u8] = include_bytes!("../icons/tray-tile.alpha");
+    const GLYPH: &[u8] = include_bytes!("../icons/tray-glyph.alpha");
 
     let (r, g, b) = match level {
         Level::Safe => (34, 197, 94),
@@ -102,23 +105,26 @@ pub fn tray_icon(level: Level) -> Image<'static> {
         Level::Unknown => (148, 163, 184),
     };
 
-    let center = (SIZE as f32 - 1.0) / 2.0;
     let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
 
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let distance = (dx * dx + dy * dy).sqrt();
-            // Tepi dibuat lembut setengah piksel agar tidak bergerigi.
-            let alpha = ((RADIUS - distance + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
-
-            let index = ((y * SIZE + x) * 4) as usize;
-            rgba[index] = r;
-            rgba[index + 1] = g;
-            rgba[index + 2] = b;
-            rgba[index + 3] = alpha;
+    for index in 0..(SIZE * SIZE) as usize {
+        let tile = TILE[index] as f32 / 255.0;
+        let glyph = GLYPH[index] as f32 / 255.0;
+        // Putih di atas ubin berwarna, lalu ubin di atas latar transparan.
+        let alpha = glyph + tile * (1.0 - glyph);
+        if alpha <= 0.0 {
+            continue;
         }
+
+        let blend = |colour: u8| {
+            let value = (255.0 * glyph + colour as f32 * tile * (1.0 - glyph)) / alpha;
+            value.round().clamp(0.0, 255.0) as u8
+        };
+
+        rgba[index * 4] = blend(r);
+        rgba[index * 4 + 1] = blend(g);
+        rgba[index * 4 + 2] = blend(b);
+        rgba[index * 4 + 3] = (alpha * 255.0).round() as u8;
     }
 
     Image::new_owned(rgba, SIZE, SIZE)
@@ -160,9 +166,9 @@ fn place_window(window: &WebviewWindow) {
     let area = monitor.size();
     let origin = monitor.position();
     let scale = window.scale_factor().unwrap_or(1.0);
-    let size = window.outer_size().unwrap_or_else(|_| {
-        PhysicalSize::new((460.0 * scale) as u32, (700.0 * scale) as u32)
-    });
+    let size = window
+        .outer_size()
+        .unwrap_or_else(|_| PhysicalSize::new((460.0 * scale) as u32, (700.0 * scale) as u32));
 
     // 12 px dari tepi kanan, 56 px dari bawah (perkiraan taskbar Windows).
     let margin = (12.0 * scale) as i32;
@@ -194,18 +200,19 @@ fn overlay_rows(settings: &Settings) -> u32 {
 /// atas game mode **borderless/windowed**; game fullscreen eksklusif menimpanya
 /// (batasan semua overlay non-hook, dicatat di README).
 fn build_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("index.html".into()))
-        .title("ArxseusMonitor Overlay")
-        .inner_size(230.0, 100.0)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .visible(false)
-        .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("index.html".into()))
+            .title("ArxseusMonitor Overlay")
+            .inner_size(230.0, 100.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .build()?;
 
     let _ = window.set_ignore_cursor_events(true);
     Ok(window)
@@ -266,22 +273,30 @@ pub fn apply_overlay(app: &AppHandle, settings: &Settings) {
         },
     };
 
+    let _ = window.set_ignore_cursor_events(true);
+    let _ = window.set_always_on_top(true);
     layout_overlay(&window, settings);
     let _ = window.show();
 }
 
 fn toggle_overlay(app: &AppHandle) {
-    let mut next = app
-        .state::<Runtime>()
-        .settings
-        .lock()
-        .map(|settings| settings.clone())
-        .unwrap_or_default();
-    next.overlay_enabled = !next.overlay_enabled;
+    // Menu handler berjalan di thread utama. Membuat jendela baru dari sana
+    // memblokir event loop (WebView2 menunggu thread yang sama), jadi kerjakan
+    // di thread lain supaya build() bisa menunggu thread utama dengan aman.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut next = app
+            .state::<Runtime>()
+            .settings
+            .lock()
+            .map(|settings| settings.clone())
+            .unwrap_or_default();
+        next.overlay_enabled = !next.overlay_enabled;
 
-    if let Err(error) = apply_settings(app, next) {
-        eprintln!("[overlay] gagal menyimpan: {error}");
-    }
+        if let Err(error) = apply_settings(&app, next) {
+            eprintln!("[overlay] gagal menyimpan: {error}");
+        }
+    });
 }
 
 // ------------------------------------------------------------------- helper
@@ -292,10 +307,10 @@ fn find_helper_exe(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(dir) = app.path().resource_dir() {
         candidates.push(dir.join("helper").join(helper::EXE_NAME));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("helper").join(helper::EXE_NAME));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("helper").join(helper::EXE_NAME));
     }
     // Mode dev: helper dibangun ke `src-tauri/helper`.
     candidates.push(
@@ -320,7 +335,8 @@ pub fn apply_helper(app: &AppHandle, settings: &Settings) {
 
     let Some(exe) = find_helper_exe(app) else {
         helper::set_last_error(Some(
-            "ArxseusHelper.exe tidak ditemukan; bangun dulu dengan npm run build:helper".to_string(),
+            "ArxseusHelper.exe tidak ditemukan; bangun dulu dengan npm run build:helper"
+                .to_string(),
         ));
         return;
     };
@@ -393,7 +409,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn spawn_monitor(app: &AppHandle, settings: Settings, simulate_missing_temp: bool) -> MonitorHandle {
+fn spawn_monitor(
+    app: &AppHandle,
+    settings: Settings,
+    simulate_missing_temp: bool,
+) -> MonitorHandle {
     let handle = app.clone();
     let shared = Arc::clone(&app.state::<Runtime>().shared);
 
@@ -540,7 +560,10 @@ pub fn apply_settings(app: &AppHandle, settings: Settings) -> Result<Settings, S
 }
 
 #[tauri::command]
-pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+pub async fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    // Harus async: command sinkron berjalan di thread utama, sedangkan membuat
+    // jendela overlay dari thread itu membuat WebView2 menunggu event loop yang
+    // sedang diblokir (aplikasi membeku saat overlay pertama kali dinyalakan).
     apply_settings(&app, settings)
 }
 
@@ -549,13 +572,13 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
 pub fn configure_tray(app: AppHandle, labels: TrayLabels) -> Result<(), String> {
     let open = MenuItem::with_id(&app, MENU_OPEN, &labels.open, true, None::<&str>)
         .map_err(|error| error.to_string())?;
-    let settings_item = MenuItem::with_id(&app, MENU_SETTINGS, &labels.settings, true, None::<&str>)
-        .map_err(|error| error.to_string())?;
+    let settings_item =
+        MenuItem::with_id(&app, MENU_SETTINGS, &labels.settings, true, None::<&str>)
+            .map_err(|error| error.to_string())?;
     let overlay = MenuItem::with_id(&app, MENU_OVERLAY, &labels.overlay, true, None::<&str>)
         .map_err(|error| error.to_string())?;
-    let quit =
-        MenuItem::with_id(&app, MENU_QUIT, &labels.quit, true, None::<&str>)
-            .map_err(|error| error.to_string())?;
+    let quit = MenuItem::with_id(&app, MENU_QUIT, &labels.quit, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
 
     let menu = Menu::with_items(&app, &[&open, &overlay, &settings_item, &quit])
         .map_err(|error| error.to_string())?;
@@ -580,7 +603,9 @@ pub fn set_tray_tooltip(app: AppHandle, text: String) -> Result<(), String> {
 // ------------------------------------------------------ command pemindaian
 
 /// Jalankan pekerjaan blocking (WMI, berkas) di luar thread UI.
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(job)
         .await
         .map_err(|error| error.to_string())
@@ -683,30 +708,6 @@ pub fn get_analysis(runtime: State<'_, Runtime>) -> Result<Option<AnalysisReport
     }))
 }
 
-/// "Ask My PC". `question` berupa teks bebas, atau `@<intent>` dari tombol
-/// pertanyaan cepat (mis. `@why_slow`).
-#[tauri::command]
-pub fn ask_pc(runtime: State<'_, Runtime>, question: String) -> Result<Answer, String> {
-    let snapshot = runtime
-        .snapshot
-        .lock()
-        .map_err(|_| "snapshot terkunci".to_string())?
-        .clone()
-        .ok_or_else(|| "data hardware belum terbaca".to_string())?;
-    let history = runtime
-        .shared
-        .history
-        .lock()
-        .map_err(|_| "riwayat terkunci".to_string())?;
-
-    let intent = match question.strip_prefix('@') {
-        Some(key) => key.to_string(),
-        None => analysis::detect_intent(&question).unwrap_or("unknown").to_string(),
-    };
-
-    Ok(analysis::answer(&intent, &snapshot, &history))
-}
-
 // ------------------------------------------------------ command sesi game
 
 #[tauri::command]
@@ -730,11 +731,11 @@ pub async fn delete_session(id: String) -> Result<(), String> {
 /// Mulai rekam manual. `false` bila sudah ada sesi berjalan.
 #[tauri::command]
 pub fn start_session(runtime: State<'_, Runtime>) -> Result<bool, String> {
-    let game = runtime
-        .snapshot
-        .lock()
-        .ok()
-        .and_then(|snapshot| snapshot.as_ref().and_then(|s| s.fps.as_ref().map(|f| f.process.clone())));
+    let game = runtime.snapshot.lock().ok().and_then(|snapshot| {
+        snapshot
+            .as_ref()
+            .and_then(|s| s.fps.as_ref().map(|f| f.process.clone()))
+    });
     let mut recorder = runtime
         .shared
         .recorder
@@ -800,32 +801,43 @@ mod tests {
     fn pixel(image: &Image<'_>, x: u32, y: u32) -> [u8; 4] {
         let index = ((y * image.width() + x) * 4) as usize;
         let rgba = image.rgba();
-        [rgba[index], rgba[index + 1], rgba[index + 2], rgba[index + 3]]
+        [
+            rgba[index],
+            rgba[index + 1],
+            rgba[index + 2],
+            rgba[index + 3],
+        ]
     }
 
     #[test]
-    fn tray_icon_is_a_filled_circle() {
+    fn tray_icon_wears_the_product_mark_in_the_status_colour() {
         let image = tray_icon(Level::Safe);
 
         assert_eq!(image.width(), 32);
         assert_eq!(image.height(), 32);
         assert_eq!(image.rgba().len(), 32 * 32 * 4);
 
-        let center = pixel(&image, 16, 16);
-        assert_eq!(&center[..3], &[34, 197, 94]);
-        assert_eq!(center[3], 255);
+        // Bidang ubin tanpa lambang: warna status penuh.
+        let tile = pixel(&image, 2, 16);
+        assert_eq!(&tile[..3], &[34, 197, 94]);
+        assert_eq!(tile[3], 255);
 
-        // Sudut tetap transparan.
+        // Bagian lambang: putih, bukan warna status.
+        let mark = pixel(&image, 14, 4);
+        assert_eq!(&mark[..3], &[255, 255, 255]);
+        assert_eq!(mark[3], 255);
+
+        // Sudut tetap transparan karena ubin membulat.
         assert_eq!(pixel(&image, 0, 0)[3], 0);
     }
 
     #[test]
     fn each_level_has_its_own_colour() {
         let colours = [
-            pixel(&tray_icon(Level::Safe), 16, 16)[..3].to_vec(),
-            pixel(&tray_icon(Level::Warn), 16, 16)[..3].to_vec(),
-            pixel(&tray_icon(Level::Danger), 16, 16)[..3].to_vec(),
-            pixel(&tray_icon(Level::Unknown), 16, 16)[..3].to_vec(),
+            pixel(&tray_icon(Level::Safe), 2, 16)[..3].to_vec(),
+            pixel(&tray_icon(Level::Warn), 2, 16)[..3].to_vec(),
+            pixel(&tray_icon(Level::Danger), 2, 16)[..3].to_vec(),
+            pixel(&tray_icon(Level::Unknown), 2, 16)[..3].to_vec(),
         ];
 
         for (index, colour) in colours.iter().enumerate() {

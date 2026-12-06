@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   DEFAULT_SETTINGS,
-  type Answer,
   type AnalysisReport,
   type BatteryHealth,
   type CacheReport,
@@ -119,11 +118,6 @@ export async function getEnergy(): Promise<EnergyReport | null> {
 export async function getAnalysis(): Promise<AnalysisReport | null> {
   if (!inTauri()) return null;
   return invoke<AnalysisReport | null>("get_analysis");
-}
-
-export async function askPc(question: string): Promise<Answer | null> {
-  if (!inTauri()) return null;
-  return invoke<Answer>("ask_pc", { question });
 }
 
 export async function listSessions(): Promise<SessionHeader[]> {

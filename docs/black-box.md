@@ -239,3 +239,51 @@ Catatan alat uji (bukan bug aplikasi): saat flyout tray dibuka berulang kali
 dengan `Shift+F10` tanpa fokus yang benar, Windows kadang menyisakan jendela
 menu `#32768` lama; klik pada menu itu tidak diteruskan ke aplikasi. Setelah
 flyout ditutup dan dibuka ulang, item "Keluar" bekerja normal (diuji dua kali).
+
+## Verifikasi ulang build Desember 2026 (5 Des, tujuh tab)
+
+Build rilis `npm run tauri build` setelah PR #1 di-approve (D39) dan tab
+"Tanya PC" dihapus (D40). Bagian di atas tetap menjadi catatan build lama
+(`hwmonitor.exe`, lima kartu, tanpa tab); angka di bawah adalah pengukuran baru
+pada build kandidat sebelum finalisasi ikon. Build final hanya mengubah resource
+ikon (D41) dan `build.rs`, jadi perilaku yang diukur di sini tidak berubah;
+ukuran dan startup build final ada di `docs/pembaruan-des-2026.md`.
+
+| Yang diperiksa | Hasil |
+|---|---|
+| Ukuran binary / MSI / NSIS | 5.457.408 B (5,2 MiB) / 5,54 MiB / 3,84 MiB |
+| Startup (cache hangat, 3×) | 429 ms / 299 ms / 331 ms sampai jendela terlihat |
+| Target CDP | `http://tauri.localhost/` (aset ter-bundle, bukan devUrl) |
+| Jumlah tab | 7: Ringkasan, Spesifikasi, Disk & Baterai, Analisis, Daya, Game, Jaringan |
+| Tab "Tanya PC" | tidak ada di UI (`hasAsk=false`) maupun command backend |
+| Overflow horizontal | 0 px di semua tab (viewport CSS 411×625) |
+| Muat/gagal per tab | tidak ada status "Memuat…" atau teks galat setelah data masuk |
+| Sesi | rekaman 25 dtk tersimpan; daftar + replay menampilkan FPS/CPU/GPU/RAM/daya |
+| Tes kecepatan | 65,5 Mbps unduh / 15,2 Mbps unggah, latensi 40 ms, jitter 17 ms |
+| ID ↔ EN | seluruh teks berubah dan tersimpan |
+| `WM_CLOSE` | `IsWindowVisible=false`, 1 proses, PID sama |
+| Instance kedua | `exit 0` < 1 s, 1 proses, PID sama, jendela pertama muncul |
+| `--simulate-missing-temp` (instance kedua) | dua suhu `null`, `overall=safe`, settings tetap `auto` |
+| Overlay saat startup | jendela transparan/topmost/tembus klik, isi FPS + suhu + beban |
+| Overlay dinyalakan saat berjalan | `save_settings` ±82 ms, jendela muncul, UI responsif |
+| Overlay dimatikan | `IsWindowVisible=false` |
+| Tooltip tray (UIA) | `ArxseusMonitor Waspada - Memori hampir penuh. / CPU 12,6% · RAM 84,7% / Suhu CPU 27,9 °C` |
+
+### Regresi overlay yang ditemukan dan diperbaiki
+
+Menyalakan overlay pertama kali saat aplikasi berjalan membekukan aplikasi.
+Penyebab: command `save_settings` sinkron di thread utama sementara
+`WebviewWindowBuilder::build` menunggu thread yang sama. Perbaikan:
+`save_settings` menjadi `async` dan toggle dari tray dijadwalkan lewat
+`tauri::async_runtime::spawn`. Setelah itu save selesai ±82 ms, overlay muncul,
+dan jendela utama tetap bisa dievaluasi lewat CDP.
+
+### Batasan alat uji pada sesi ini
+
+- `GetClickablePoint` pada ikon tray mengembalikan "no clickable point" dan
+  satu-satunya pola UIA yang diekspos adalah `ScrollItemPattern`, sehingga klik
+  kiri dan menu tray belum dapat diotomasi ulang. Jalur itu sudah lulus pada
+  Fase 4 (B5/B6); menu sekarang bertambah item Overlay.
+- Helper elevated berjalan tetapi driver LHM diblokir Windows Defender
+  (`R0ArxseusHelper.sys`, service error 7000), jadi suhu core via helper `null`.
+  FPS ETW tetap terbaca (266 FPS). Ini batasan signing/lingkungan, bukan bug.

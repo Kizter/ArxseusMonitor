@@ -3,8 +3,9 @@
 ## Overview
 
 Aplikasi desktop Windows yang memantau kesehatan hardware dan menerjemahkan metrik
-teknis menjadi status yang dipahami orang awam. Dua permukaan: ikon system tray
-(jawaban cepat) dan jendela detail (penjelasan + saran tindakan).
+teknis menjadi status yang dipahami orang awam. Tiga permukaan: ikon system tray
+(jawaban cepat), jendela detail tujuh tab (penjelasan + saran tindakan), dan
+overlay game opsional.
 
 Proyek ini **gelar karya**, jadi metode dan bukti pengujian sama pentingnya dengan
 fitur. Desain lengkap ada di `DESIGN.md` — baca itu sebelum mengubah arsitektur.
@@ -17,19 +18,21 @@ fitur. Desain lengkap ada di `DESIGN.md` — baca itu sebelum mengubah arsitektu
 | Backend | Rust (edition 2024) |
 | Frontend | React 19 + TypeScript + Vite 8 |
 | Styling | Tailwind CSS v4 (plugin Vite, CSS-first) |
+| Helper opsional | C#/.NET Framework 4.7.2 + LibreHardwareMonitorLib + ETW |
 | Target | Windows 10/11 saja |
 
 ## Perintah
 
 ```bash
 npm install          # pasang dependensi frontend
+npm run build:helper # opsional: bangun helper .NET (butuh .NET SDK)
 npm run tauri dev    # jalankan aplikasi (dev, hot reload)
 npm run tauri build  # build installer Windows
 npm run typecheck    # tsc --noEmit
 npm run lint:rust    # cargo clippy -D warnings
 npm run lint         # typecheck + clippy
 npm run build        # typecheck + vite build (dipakai Tauri saat build)
-cargo test --manifest-path src-tauri/Cargo.toml   # unit test Rust
+cargo test --manifest-path src-tauri/Cargo.toml   # unit test + paritas i18n
 cargo run --example probe --manifest-path src-tauri/Cargo.toml  # probe sensor
 cargo run --example snapshot --manifest-path src-tauri/Cargo.toml  # snapshot JSON
 npm run dev          # server Vite saja (dipakai build debug saat dijalankan manual)
@@ -46,18 +49,24 @@ dan memunculkan jendelanya).
 ```
 src/                  # React + TS
   App.tsx
-  components/         # HealthBadge, MetricCard, StatusExplanation, Settings
-  lib/                # ipc.ts, types.ts, i18n.ts
+  components/         # TabBar + panel per tab, Overlay, MetricCard, StatusBanner
+  lib/                # ipc.ts, types.ts, i18n.ts, i18nExtra.ts, text.ts
 src-tauri/src/
   main.rs             # bootstrap
   lib.rs              # Tauri builder, setup, invoke_handler
-  runtime.rs          # tray, jendela, command IPC, wiring poller
+  runtime.rs          # tray, jendela, overlay, command IPC, wiring poller
+  analysis.rs         # riwayat 240 sampel, bottleneck, analisis kinerja
+  energy.rs           # integrasi daya → kWh + biaya listrik
+  session.rs          # rekaman sesi game + analisis
   monitor/            # poller.rs, model.rs
   sensors/            # trait SensorProvider + implementasi provider
+  hwinfo/             # specs, storage, battery, cache, netspeed, perf
   health.rs           # ambang batas + perhitungan status
   settings.rs         # settings JSON
-docs/                 # bukti pengujian (probe, black-box, a11y, soak) + instrumen
-                      # uji responden (responden.md, kartu-angka.html) + alat PowerShell
+src-tauri/tests/      # paritas kamus i18n ID/EN
+helper/               # sumber helper C#/.NET (dibangun ke src-tauri/helper)
+docs/                 # bukti pengujian (probe, black-box, a11y, soak, akurasi,
+                      # jaringan) + instrumen + alat PowerShell
 ```
 
 ## Konvensi penting
@@ -72,15 +81,22 @@ docs/                 # bukti pengujian (probe, black-box, a11y, soak) + instrum
 4. **Status berubah setelah 3 sampel bertahan** (±6 detik), bukan seketika.
 5. **Setiap provider sensor boleh gagal.** Kembalikan `Option`, tandai
    "tidak tersedia". Tidak boleh ada angka palsu (0 °C) dan tidak boleh panic.
-6. **Tanpa admin, tanpa jaringan, tanpa database.** Jangan menambah dependensi
-   yang melanggar tiga batasan itu.
-7. **Bilingual ID/EN lewat kunci i18n.** Rust mengirim `reasonKey`, frontend
-   menerjemahkan. Jangan menulis teks UI langsung di Rust.
+6. **Batas hak istimewa, jaringan, dan penyimpanan.** Aplikasi utama tanpa admin;
+   helper driver hanya opt-in (D30). Pemantauan tidak membuka koneksi; hanya tes
+   kecepatan manual yang memakai jaringan (D32). Tidak ada database: riwayat
+   terbatas berupa JSON polos (D33–D35). Jangan menambah dependensi atau request
+   yang melanggar `DESIGN.md` §3/§4.
+7. **Bilingual ID/EN lewat kunci i18n.** Rust mengirim `reasonKey`/kunci temuan,
+   frontend menerjemahkan. Jangan menulis teks UI langsung di Rust. Kunci baru
+   wajib ada di kedua kamus — `cargo test` menjalankan paritas
+   (`src-tauri/tests/i18n_parity.rs`).
 8. **Warna tidak pernah sendirian.** Status selalu disertai teks. Hijau/kuning/
    merah khusus status kesehatan; biru untuk tombol, tautan, dan fokus.
 9. **Aksesibilitas:** kontras AA, fokus keyboard terlihat, teks ≥ 14 px.
-10. **YAGNI.** Fitur di luar `DESIGN.md` §3 (non-goals) tidak dikerjakan tanpa
-    persetujuan.
+10. **YAGNI.** Fitur di luar `DESIGN.md` §3 tidak dikerjakan tanpa persetujuan.
+11. **Helper adalah proses terpisah.** Jangan meminta elevasi dari aplikasi utama;
+    helper hanya dijalankan lewat tindakan pengguna. Menolak UAC tidak boleh
+    membuat aplikasi gagal.
 
 ## Status saat ini
 
@@ -147,8 +163,9 @@ Single instance selesai (14 Nov): plugin didaftarkan sebagai plugin pertama di
 - dengan `startMinimized: true` instance pertama mulai tanpa jendela, lalu
   instance kedua memunculkannya.
 
-Belum dikerjakan: nama produk final (diputuskan di fase terakhir, D di
-`DESIGN.md` §13), verifikasi jalur LHM di mesin demo.
+Catatan: nama produk final sudah ditetapkan (D26, ArxseusMonitor). Verifikasi
+jalur helper/LHM di mesin demo masih terbuka — lihat bagian akhir dan
+`DESIGN.md` §13.
 
 Fase 4 — pengujian fungsional/black-box + perapian UI (15 Nov):
 
@@ -279,3 +296,37 @@ Akurasi angka dan temuan jaringan (16 Nov, build rilis `12:05:38`):
 - Klaim NFR §4 diubah jadi dua bagian: backend Rust + frontend 0 request;
   runtime WebView2 2 koneksi TLS ke Microsoft. Demo "benar-benar offline" dilakukan
   dengan adaptor jaringan dimatikan.
+
+Fase 5 — approve & perbaiki fitur Desember 2026 (3 Des):
+
+- PR #1 (fitur tambahan: tab baru, helper LHM/FPS, tes kecepatan, overlay, sesi,
+  energi, baterai) **di-approve pemilik proyek, bukan di-revert** (D39).
+  `DESIGN.md` §3/§4/§5/§7/§8 diamandemen lewat D30–D38; branch arsip
+  `audit/dec-2026-revert` tidak dipakai.
+- Perbaikan: 22 error clippy PR (`cargo clippy --fix` + 5 manual), test
+  `energy::tests::persists_and_reloads` dibuat deterministik, dan test paritas
+  i18n baru (`src-tauri/tests/i18n_parity.rs`) memeriksa 409 kunci ID = EN,
+  parameter `{...}` sama, serta semua pemanggilan literal `t("...")` punya entri.
+- Helper .NET **berhasil dibangun** dengan .NET SDK 9 (`npm run build:helper`);
+  output `src-tauri/helper` ±8,3 MB, tanpa PDB. Pada 4 Des jalur UAC/driver/FPS
+  berjalan elevated (CPU 76 °C, 48,8 W, FPS ETW). Pada 5 Des Windows Defender
+  memblokir driver WinRing0 yang tidak ditandatangani (`service error 7000`),
+  sehingga `driverOk=false` dan suhu core via helper `null`; FPS ETW tetap
+  berjalan. Batasan lingkungan/signing ini tercatat di `DESIGN.md` §13.
+- Revisi 4–5 Des: tab "Tanya PC" dihapus dari frontend dan backend (D40),
+  shell dibuat responsif (`max-w-4xl` terpusat), dan **deadlock overlay**
+  diperbaiki (`save_settings` jadi `async`, toggle dari tray dijadwalkan di
+  thread lain). Bukti di `docs/pembaruan-des-2026.md` dan `docs/black-box.md`.
+
+Finalisasi v1 (5 Des 2026): ikon produk baru (D41) — lambang logo merek pada
+ubin putih membulat untuk ikon aplikasi/installer (`docs/img/app-icon.png` →
+`npm run tauri icon`), dan ubin warna level + lambang putih untuk tray
+(`tray-tile.alpha`/`tray-glyph.alpha`). README memakai wordmark tema
+terang/gelap. Build rilis final: `arxseus-monitor.exe` 5.453.824 B (5,20 MiB),
+MSI 5.787.648 B (5,52 MiB), NSIS 4.015.012 B (3,83 MiB); startup 526/342/327 ms.
+Soak Seri 4 (30 menit, build final): CPU median 0,04% mesin, working set
+35,2–56,5 MB, private 31,5–32,1 MB, handle 499–505, tanpa tren naik. Gate:
+`npm run lint` bersih, `cargo fmt --check` bersih, 88 unit + 3 paritas i18n
+lulus (1 diabaikan), `npm run build` OK. Ikon taskbar/notification area belum
+diverifikasi lewat tangkapan layar; yang terbukti hanya resource exe dan kode
+tray.
